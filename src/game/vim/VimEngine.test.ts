@@ -19,6 +19,63 @@ function press(engine: VimEngine, keys: string[]) {
 	}
 }
 
+describe('motions for each file type', () => {
+	const CSV = ['one,two,six,ten'];
+	const MD = ['aaa', 'bbb', '   ', 'ccc', 'ddd', '', 'eee'];
+	const JS = ['open(one[two], six);', 'if (one) {', '  two();', '}'];
+	const PY = ['def one(two):', '    six = two', '    two_b = one'];
+
+	test.each([
+		['f, then ; goes from comma to comma', CSV, ['f', ',', ';'], 0, 0, 0, 7],
+		['a count works with ;', CSV, ['f', ',', '2', ';'], 0, 0, 0, 11],
+		['; stays when there is no further match', CSV, ['f', ',', ';', ';', ';'], 0, 0, 0, 11],
+		[', repeats in the other direction', CSV, ['f', ',', ';', ','], 0, 0, 0, 3],
+		['; repeats F to the left', CSV, ['F', ',', ';'], 0, 14, 0, 7],
+		['t then ; does not get stuck before the same comma', CSV, ['t', ',', ';'], 0, 0, 0, 6],
+		['; does nothing before the first f', CSV, [';'], 0, 2, 0, 2],
+		['} goes to the next empty line', MD, ['}'], 0, 1, 2, 1],
+		['} again skips to the end of the next paragraph', MD, ['}', '}'], 0, 1, 5, 1],
+		['2} jumps two paragraphs', MD, ['2', '}'], 0, 1, 5, 1],
+		['} stays when no empty line follows', MD, ['}'], 6, 1, 6, 1],
+		['{ goes back to the empty line above', MD, ['{'], 4, 2, 2, 2],
+		['{ stays when no empty line is above', MD, ['{'], 1, 1, 1, 1],
+		['% finds the first bracket and goes to its match', JS, ['%'], 0, 0, 0, 18],
+		['% goes back from a closing bracket', JS, ['%'], 0, 12, 0, 8],
+		['% skips nested pairs', JS, ['%'], 0, 18, 0, 4],
+		['% matches across lines', JS, ['%'], 1, 9, 3, 0],
+		['% stays without a bracket', PY, ['%'], 2, 0, 2, 0],
+		['* goes to the next copy of the word', PY, ['*'], 0, 9, 1, 10],
+		['* only matches whole words', PY, ['*'], 1, 10, 1, 10],
+		['* uses the next word when the cursor is on a space', PY, ['*'], 0, 3, 2, 12],
+		['# goes to the copy before', PY, ['#'], 2, 13, 0, 4],
+	])('%s', (_name, lines, keys, row, col, toRow, toCol) => {
+		const result = edit(keys, lines, row, col);
+		expect([result.row, result.col]).toEqual([toRow, toCol]);
+		expect(result.lines).toEqual(lines);
+	});
+
+	test('they work with d', () => {
+		expect(edit(['d', '%'], JS, 0, 4).lines[0]).toBe('open               ;');
+		expect(edit(['f', ',', 'd', ';'], CSV, 0, 0).lines[0]).toBe('one     six,ten');
+		expect(edit(['d', '}'], MD, 0, 0).lines.slice(0, 4)).toEqual(['   ', '   ', '   ', 'ccc']);
+	});
+
+	test('* ignores copies outside the visible columns', () => {
+		const engine = new VimEngine(0);
+		engine.lines = [`one${' '.repeat(97)}one`, 'one'];
+		engine.getViewport = () => ({ startCol: 0, endCol: 50, startRow: 0, endRow: 40 });
+		press(engine, ['*']);
+		expect([engine.cursorRow, engine.cursorCol]).toEqual([1, 0]);
+	});
+
+	test('holding }, { or % jumps only once', () => {
+		const engine = new VimEngine(0);
+		engine.lines = [...MD];
+		for (const repeat of [false, true, true]) engine.handleKeyDown({ key: '}', repeat } as KeyboardEvent);
+		expect(engine.cursorRow).toBe(2);
+	});
+});
+
 const TEXT = ['one two six', 'aaa bbb ccc'];
 
 describe('delete with a motion', () => {

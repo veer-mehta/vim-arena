@@ -14,6 +14,10 @@ Vim Arena is a tower defense game where you navigate, build, and defend using Vi
 | `h j k l` | Move cursor Left, Down, Up, or Right |
 | `w b e` | Jump to start/end of words |
 | `0 $` | Jump to beginning or end of line |
+| `f,` then `;` / `,` | Jump to the next comma (or any other character), repeat forwards / backwards |
+| `}` / `{` | Jump to the next / last empty line and hit the whole paragraph |
+| `%` | Jump to the matching bracket |
+| `*` / `#` | Jump to the next / last copy of the word under the cursor |
 | `v` | Enter Visual Mode to select patterns |
 | `y` / `yy` | Yank (copy) current selection or line |
 | `p` / `"sp` | Paste the last copy / from a register (`"sp` `"rp` `"pp` `"bp` build towers) |
@@ -37,7 +41,8 @@ Vim Arena is a tower defense game where you navigate, build, and defend using Vi
 ## How a Game Goes
 
 - Enemies come in waves, with a short break after each one to build. Beating a wave gives energy.
-- Every fifth wave has a boss: a word such as `segfault` that loses letters as you hurt it.
+- Pick a file type on the dashboard with `h` and `l`, or with `:play csv`. It decides what the map looks like and which jump works best: `txt` (`w`), `csv` (`f,` `;`), `md` (`}`), `js` (`%`) or `py` (`*`).
+- Every fifth wave has a boss: a word such as `lighthouse` that loses letters as you hurt it.
 - Now and then a word turns to gold. Delete it before it fades to get 20 energy.
 - Kill 3 or more enemies quickly with your own keys for a combo, which gives more energy per kill.
 - The game ends when the last tower falls.

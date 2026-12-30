@@ -6,6 +6,7 @@ import { VimLayout } from '../components/VimLayout';
 import { ApiError, apiFetch } from '../api';
 import { count } from '../format';
 import { loadBestScore } from '../game/bestScore';
+import { FILE_TYPES, FILE_TYPE_NAMES, FileTypeName, isFileType } from '../game/fileTypes';
 import { TOWER_TYPES, TowerType, getBaseCost } from '../game/entities/TowerTypes';
 import './dashboard.css';
 
@@ -87,16 +88,20 @@ export default function DashboardPage() {
     const [vimMode, setVimMode] = useState<'NORMAL' | 'COMMAND'>('NORMAL');
     const [selected, setSelected] = useState(0);
     const [litKey, setLitKey] = useState('');
+    const [fileType, setFileType] = useState<FileTypeName>('txt');
 
     const cmdRef = useRef(commandBuffer);
     cmdRef.current = commandBuffer;
     const selectedRef = useRef(selected);
     selectedRef.current = selected;
+    const fileTypeRef = useRef(fileType);
+    fileTypeRef.current = fileType;
     const bodyRef = useRef<HTMLDivElement>(null);
     const pendingG = useRef(false);
 
     const runCommand = (command: string) => {
-        if (command === ':play') navigate('/play');
+        const [name, argument] = command.split(/\s+/);
+        if (name === ':play') navigate(`/play/${isFileType(argument) ? argument : fileTypeRef.current}`);
         else if (command === ':tutorial') navigate('/tutorial');
         else if (command === ':leaderboard' || command === ':lb') navigate('/leaderboard');
         else if (command === ':q!' || command === ':q') {
@@ -178,6 +183,11 @@ export default function DashboardPage() {
                     e.preventDefault();
                     setSelected(Math.max(0, selectedRef.current - 1));
                 }
+            } else if (['h', 'l', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault();
+                const step = e.key === 'h' || e.key === 'ArrowLeft' ? -1 : 1;
+                const index = FILE_TYPE_NAMES.indexOf(fileTypeRef.current) + step;
+                setFileType(FILE_TYPE_NAMES[(index + FILE_TYPE_NAMES.length) % FILE_TYPE_NAMES.length]);
             } else if (e.key === 'G') {
                 setSelected(MENU.length - 1);
                 scrollBy(el.scrollHeight);
@@ -220,7 +230,7 @@ export default function DashboardPage() {
     const rival = topScores && getRival(best, topScores);
     const games = stats?.gamesPlayed ?? 0;
 
-    const match = commandBuffer.length > 1 && MENU.find(item => item.command.startsWith(commandBuffer.trim().toLowerCase()));
+    const match = commandBuffer.length > 1 && MENU.find(item => item.command.startsWith(commandBuffer.trim().toLowerCase().split(' ')[0]));
 
     return (
         <VimLayout
@@ -229,7 +239,7 @@ export default function DashboardPage() {
             commandBuffer={commandBuffer}
             cmdHint={match ? match.text : ''}
             filename="Dashboard"
-            statusShortcuts="j/k and Enter"
+            statusShortcuts="h/l file, j/k and Enter"
             bodyRef={bodyRef}
             gutterLineHeight={28}
         >
@@ -256,6 +266,21 @@ export default function DashboardPage() {
                                 </button>
                             ))}
                         </nav>
+                        <div className="dash-files" role="group" aria-label="File type">
+                            {FILE_TYPE_NAMES.map(name => (
+                                <button
+                                    key={name}
+                                    type="button"
+                                    className={name === fileType ? 'is-chosen' : ''}
+                                    aria-pressed={name === fileType}
+                                    onMouseDown={e => e.preventDefault()}
+                                    onClick={() => setFileType(name)}
+                                >
+                                    {name}
+                                </button>
+                            ))}
+                            <p>{FILE_TYPES[fileType].hint}</p>
+                        </div>
                         <p className="dash-rival">
                             {rival && <>Next to beat: <strong>{rival.playerName}</strong> with {count(rival.score, 'kill')}. </>}
                             {!user.token && 'Sign in with Google to keep your scores.'}

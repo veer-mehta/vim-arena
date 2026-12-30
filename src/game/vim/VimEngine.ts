@@ -15,6 +15,11 @@ const MOVEMENT_KEYS: Record<string, 'h' | 'j' | 'k' | 'l'> = {
 };
 const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'];
 
+type FindAction = 'f' | 'F' | 't' | 'T';
+
+const OPPOSITE_FIND: Record<FindAction, FindAction> = { f: 'F', F: 'f', t: 'T', T: 't' };
+const SINGLE_JUMP_KEYS = ['}', '{', '%'];
+
 export class VimEngine {
 	public buffer: TextBuffer;
 
@@ -23,10 +28,11 @@ export class VimEngine {
 	public mode: VimMode = 'NORMAL';
 	public commandCount: number = 0;
 	public pendingOperator: 'd' | 'y' | 'c' | null = null;
-	public pendingAction: 'r' | 'f' | 'F' | 't' | 'T' | 'g' | null = null;
+	public pendingAction: 'r' | 'g' | FindAction | null = null;
 	public visualStart: CursorPos | null = null;
 	public commandBuffer: string = '';
 	public pendingRegister: string | null = null;
+	private lastFind: { action: FindAction; char: string } | null = null;
 
 	private heldKeys: Set<string> = new Set();
 	private repeatIn: number = 0;
@@ -262,29 +268,10 @@ export class VimEngine {
 			return;
 		}
 
-		if (this.pendingAction && ['f', 'F', 't', 'T'].includes(this.pendingAction)) {
+		if (this.pendingAction) {
 			if (key.length === 1) {
-				const count = this.commandCount || 1;
-				const action = this.pendingAction;
-				const till = action === 't' || action === 'T';
-				const startPos = { row: this.cursorRow, col: this.cursorCol };
-				let targetPos: CursorPos | null = null;
-
-				if (action === 'f' || action === 't') {
-					targetPos = VimMotions.findCharForward(this.buffer, startPos, key, count, till);
-				} else {
-					targetPos = VimMotions.findCharBackward(this.buffer, startPos, key, count, till);
-				}
-
-				if (targetPos) {
-					if (this.pendingOperator) {
-						this.executeOperatorWithMotion(action, startPos, targetPos);
-					} else {
-						this.cursorCol = targetPos.col;
-						this.cursorRow = targetPos.row;
-						this.onMotion?.(action, startPos, targetPos);
-					}
-				}
+				this.lastFind = { action: this.pendingAction, char: key };
+				this.findChar(this.lastFind, this.commandCount || 1);
 			}
 			this.pendingAction = null;
 			this.commandCount = 0;
@@ -312,6 +299,8 @@ export class VimEngine {
 				return;
 			}
 		}
+
+		if (event.repeat && SINGLE_JUMP_KEYS.includes(key)) return;
 
 		const count = this.commandCount || 1;
 		let clearState = true;
@@ -497,13 +486,30 @@ export class VimEngine {
 					targetPos = VimMotions.moveLineEnd(this.buffer, targetPos, viewport);
 				}
 
-				if (this.pendingOperator) {
-					this.executeOperatorWithMotion(key, startPos, targetPos);
-				} else {
-					this.cursorRow = targetPos.row;
-					this.cursorCol = targetPos.col;
-					this.onMotion?.(key, startPos, targetPos);
-				}
+				this.moveOrOperate(key, startPos, targetPos);
+				break;
+			}
+
+			case ';':
+				if (this.lastFind) this.findChar(this.lastFind, count, true);
+				break;
+
+			case ',':
+				if (this.lastFind) this.findChar({ ...this.lastFind, action: OPPOSITE_FIND[this.lastFind.action] }, count, true);
+				break;
+
+			case '}':
+			case '{':
+			case '%':
+			case '*':
+			case '#': {
+				const startPos = { row: this.cursorRow, col: this.cursorCol };
+				let targetPos: CursorPos;
+				if (key === '%') targetPos = VimMotions.moveToMatchingBracket(this.buffer, startPos);
+				else if (key === '}' || key === '{') targetPos = VimMotions.moveParagraph(this.buffer, startPos, key === '}' ? 1 : -1, count);
+				else targetPos = VimMotions.moveToSameWord(this.buffer, startPos, key === '*' ? 1 : -1, count, this.getViewport?.());
+
+				if (targetPos.row !== startPos.row || targetPos.col !== startPos.col) this.moveOrOperate(key, startPos, targetPos);
 				break;
 			}
 		}
@@ -517,6 +523,27 @@ export class VimEngine {
 
 		this.triggerCursorMoved();
 		this.updateStatusBar();
+	}
+
+	private moveOrOperate(motionKey: string, startPos: CursorPos, targetPos: CursorPos): void {
+		if (this.pendingOperator) {
+			this.executeOperatorWithMotion(motionKey, startPos, targetPos);
+			return;
+		}
+		this.cursorRow = targetPos.row;
+		this.cursorCol = targetPos.col;
+		this.onMotion?.(motionKey, startPos, targetPos);
+	}
+
+	private findChar({ action, char }: { action: FindAction; char: string }, count: number, isRepeat: boolean = false): void {
+		const startPos = { row: this.cursorRow, col: this.cursorCol };
+		const till = action === 't' || action === 'T';
+		const isForward = action === 'f' || action === 't';
+		const skipped = isRepeat && till ? 1 : 0;
+		const targetPos = isForward
+			? VimMotions.findCharForward(this.buffer, { ...startPos, col: startPos.col + skipped }, char, count, till)
+			: VimMotions.findCharBackward(this.buffer, { ...startPos, col: startPos.col - skipped }, char, count, till);
+		if (targetPos) this.moveOrOperate(action, startPos, targetPos);
 	}
 
 	private executeOperatorOnVisual(operator: 'd' | 'c' | 'y'): void {

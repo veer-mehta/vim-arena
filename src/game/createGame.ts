@@ -1,6 +1,6 @@
 import { AUTO, Game, Scale, Types } from 'phaser';
 
-export function createGame(parent: HTMLElement, scene: Types.Scenes.SceneType, mode?: string): Game {
+export function createGame(parent: HTMLElement, scene: Types.Scenes.SceneType, settings: { mode?: string; fileType?: string } = {}): Game {
 	const getSize = () => ({
 		width: Math.floor(parent.clientWidth * devicePixelRatio),
 		height: Math.floor(parent.clientHeight * devicePixelRatio)
@@ -16,7 +16,7 @@ export function createGame(parent: HTMLElement, scene: Types.Scenes.SceneType, m
 		render: { pixelArt: false, roundPixels: true, antialias: true },
 		callbacks: {
 			preBoot: game => {
-				if (mode) game.registry.set('mode', mode);
+				game.registry.set(settings);
 			}
 		},
 		scene: [scene]

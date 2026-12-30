@@ -90,7 +90,7 @@ describe('waves', () => {
 	test('a boss is hit through any of its letters', () => {
 		const w = world();
 		w.vim.lines[10] = '';
-		const boss = w.enemies.addBoss(GUTTER + 6 * CELL, 10 * CELL + 1, 0, 100, 'segfault');
+		const boss = w.enemies.addBoss(GUTTER + 6 * CELL, 10 * CELL + 1, 0, 100, 'umbrella');
 		w.combat.update(0, [boss]);
 		w.vim.lines[10] = 'x'.repeat(60);
 		w.vim.cursorRow = 10;
@@ -105,7 +105,7 @@ describe('waves', () => {
 	test('a boss keeps its first letter in place, so the same keys hit it until it is gone', () => {
 		const w = world();
 		w.vim.lines[10] = '';
-		const boss = w.enemies.addBoss(GUTTER + 6 * CELL + 8, 10 * CELL + 8, 0, 45, 'segfault');
+		const boss = w.enemies.addBoss(GUTTER + 6 * CELL + 8, 10 * CELL + 8, 0, 45, 'umbrella');
 		w.combat.update(0, [boss]);
 		w.vim.cursorRow = 10;
 		w.vim.cursorCol = boss.cells.col;
@@ -117,13 +117,13 @@ describe('waves', () => {
 	test('searching a letter finds the enemy with that letter before a boss containing it', () => {
 		const w = world();
 		w.vim.lines[12] = '';
-		const boss = w.enemies.addBoss(GUTTER + 6 * CELL, 200, 0, 100, 'segfault');
+		const boss = w.enemies.addBoss(GUTTER + 6 * CELL, 200, 0, 100, 'umbrella');
 		const enemy = w.enemies.addEnemy(GUTTER + 5 * CELL, 100, 0, 5);
-		enemy.setLabel('g');
+		enemy.setLabel('b');
 		w.combat.update(0, [boss, enemy]);
-		w.press('/', 'g', 'Enter');
+		w.press('/', 'b', 'Enter');
 		expect([enemy.isDead, boss.hp]).toEqual([true, 100]);
-		w.press('/', 's', 'e', 'g', 'Enter');
+		w.press('/', 'u', 'm', 'b', 'Enter');
 		expect(boss.hp).toBe(90);
 	});
 });
@@ -191,4 +191,52 @@ describe('gold words', () => {
 		for (let t = 0; t < 30_000; t += 50) w.bonus.update(50);
 		expect(w.bonus.word).toBeNull();
 	});
+});
+
+describe('jumps over several lines', () => {
+	const at = (row: number, col: number, hp = 5) => {
+		const w = world();
+		w.vim.lines = Array.from({ length: 30 }, (_, i) => (i % 5 === 4 ? '' : 'river stone maple (cloud)'));
+		w.vim.lines.forEach((line, i) => [...line].forEach((_, c) => w.vim.buffer.setBackground(i, c, true)));
+		const enemy = w.enemies.addEnemy(GUTTER + col * CELL + 8, row * CELL + 8, 0, hp);
+		w.combat.update(0, w.enemies.activeEnemies);
+		w.vim.cursorRow = 5;
+		w.vim.cursorCol = 6;
+		return { ...w, enemy };
+	};
+
+	test('} hits the whole paragraph it jumps, and nothing below', () => {
+		const inside = at(7, 1);
+		inside.press('}');
+		expect(inside.enemy.hp).toBe(4);
+		const below = at(12, 6);
+		below.press('}');
+		expect(below.enemy.hp).toBe(5);
+	});
+
+	test('* hits only what lies on the way', () => {
+		const onTheWay = at(6, 6);
+		onTheWay.press('*');
+		expect(onTheWay.vim.cursorRow).toBe(6);
+		expect(onTheWay.enemy.hp).toBe(4);
+		const aside = at(6, 20);
+		aside.press('*');
+		expect(aside.enemy.hp).toBe(5);
+	});
+
+	test('moving down with a count still hits nothing', () => {
+		const w = at(7, 6);
+		w.press('5', 'j');
+		expect(w.enemy.hp).toBe(5);
+	});
+});
+
+test('in a csv file a single word turns to gold, not the whole line', () => {
+	const w = world();
+	for (let row = 0; row < 40; row++) {
+		w.vim.lines[row] = 'aaaa,bbbb,cccc,dddd,eeee,ffff';
+		for (let col = 0; col < 29; col++) w.vim.buffer.setBackground(row, col, true);
+	}
+	for (let t = 0; t < 12_000 && !w.bonus.word; t += 50) w.bonus.update(50);
+	expect(w.bonus.word!.text).toMatch(/^(\w)\1{3}$/);
 });

@@ -1,8 +1,9 @@
 import { CursorPos, TextRange, ViewportInfo } from './types';
 import { TextBuffer } from './TextBuffer';
 
-const LINEWISE_MOTIONS = ['j', 'k', 'G', 'gg'];
-const INCLUSIVE_MOTIONS = ['e', '$', 'f', 't'];
+const LINEWISE_MOTIONS = ['j', 'k', 'G', 'gg', '}', '{'];
+const INCLUSIVE_MOTIONS = ['e', '$', 'f', 't', '%'];
+const BRACKETS = '()[]{}';
 
 export class VimMotions {
 	public static moveLeft(pos: CursorPos, count: number = 1): CursorPos {
@@ -168,6 +169,63 @@ export class VimMotions {
 			}
 		}
 		return null;
+	}
+
+	public static moveParagraph(buffer: TextBuffer, pos: CursorPos, step: 1 | -1, count: number = 1): CursorPos {
+		const isEmpty = (row: number) => buffer.getLine(row).trim() === '';
+		const isInside = (row: number) => row >= 0 && row < buffer.getRowCount();
+		let target = pos.row;
+		for (let i = 0; i < count; i++) {
+			let row = target;
+			while (isInside(row) && isEmpty(row)) row += step;
+			while (isInside(row) && !isEmpty(row)) row += step;
+			if (!isInside(row)) break;
+			target = row;
+		}
+		return { row: target, col: pos.col };
+	}
+
+	public static moveToMatchingBracket(buffer: TextBuffer, pos: CursorPos): CursorPos {
+		const line = buffer.getLine(pos.row);
+		let col = pos.col;
+		while (col < line.length && !BRACKETS.includes(line[col])) col++;
+		if (col >= line.length) return pos;
+
+		const kind = BRACKETS.indexOf(line[col]);
+		const step = kind % 2 === 0 ? 1 : -1;
+		const [open, close] = [BRACKETS[kind], BRACKETS[kind + step]];
+		let depth = 0;
+		for (let row = pos.row; row >= 0 && row < buffer.getRowCount(); row += step) {
+			const text = buffer.getLine(row);
+			if (row !== pos.row) col = step === 1 ? 0 : text.length - 1;
+			for (; col >= 0 && col < text.length; col += step) {
+				if (text[col] === open) depth++;
+				else if (text[col] === close && --depth === 0) return { row, col };
+			}
+		}
+		return pos;
+	}
+
+	public static moveToSameWord(buffer: TextBuffer, pos: CursorPos, step: 1 | -1, count: number = 1, viewport?: ViewportInfo): CursorPos {
+		const getWords = (row: number) => Array.from(buffer.getLine(row).matchAll(/\w+/g));
+		const current = getWords(pos.row).find(match => match.index + match[0].length > pos.col);
+		if (!current) return pos;
+
+		let target = { row: pos.row, col: current.index };
+		let found = 0;
+		for (let row = pos.row; row >= 0 && row < buffer.getRowCount(); row += step) {
+			const matches = getWords(row).filter(({ 0: text, index }) =>
+				text === current[0] &&
+				(row !== pos.row || (index - current.index) * step > 0) &&
+				(!viewport || (index >= viewport.startCol && index < viewport.endCol))
+			);
+			if (step === -1) matches.reverse();
+			for (const { index } of matches) {
+				target = { row, col: index };
+				if (++found === count) return target;
+			}
+		}
+		return found > 0 ? target : pos;
 	}
 
 	public static getMotionRange(startPos: CursorPos, endPos: CursorPos, motionKey: string): TextRange {

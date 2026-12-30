@@ -114,7 +114,7 @@ describe('tutorial', () => {
 		t.press('/', t.tutorial.searchLetter, 'Enter');
 
 		expect(t.tutorial.title).toBe('BEAT THE BOSS');
-		t.press(...'/dead', 'Enter');
+		t.press(...'/umbr', 'Enter');
 		for (let i = 0; i < 6 && t.tutorial.title === 'BEAT THE BOSS'; i++) t.press('d', 'w');
 
 		expect(t.tutorial.title).toBe('COPY A TOWER');

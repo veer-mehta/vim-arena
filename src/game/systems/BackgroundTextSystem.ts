@@ -1,39 +1,16 @@
+import { FILE_TYPES, FileTypeName } from '../fileTypes';
 import { VimEngine } from '../vim/VimEngine';
 
-const WORDS = [
-    'function', 'return', 'const', 'let', 'type', 'class', 'import', 'export',
-    'interface', 'array', 'string', 'number', 'boolean', 'object', 'async',
-    'await', 'promise', 'error', 'debug', 'stack', 'loop', 'while', 'break',
-    'switch', 'default', 'filter', 'reduce', 'map', 'find', 'sort', 'slice',
-    'parse', 'format', 'render', 'update', 'delete', 'insert', 'search',
-    'replace', 'buffer', 'cursor', 'motion', 'normal', 'visual', 'insert',
-    'yank', 'paste', 'macro', 'register', 'pattern', 'regex', 'match',
-    'token', 'syntax', 'scope', 'block', 'inline', 'offset', 'index',
-    'value', 'target', 'source', 'result', 'output', 'input', 'config',
-    'system', 'engine', 'plugin', 'module', 'widget', 'signal', 'event',
-    'queue', 'cache', 'flush', 'drain', 'spawn', 'merge', 'diff', 'patch',
-    'clone', 'proxy', 'guard', 'route', 'state', 'store', 'action', 'slice',
-    'arena', 'tower', 'enemy', 'spawn', 'range', 'damage', 'combat', 'kill',
-];
-
-function pick<T>(arr: T[]): T {
-    return arr[Math.floor(Math.random() * arr.length)];
-}
-
 export class BackgroundTextSystem {
-    private readonly vim: VimEngine;
     public isCellProtected?: (col: number, row: number) => boolean;
     private generatedCols: Map<number, number> = new Map();
 
-    constructor(vim: VimEngine) {
-        this.vim = vim;
-    }
+    constructor(private readonly vim: VimEngine, private readonly fileType: FileTypeName = 'txt') {}
 
     private generateSegment(row: number, startCol: number, endCol: number): void {
         let text = '';
         while (startCol + text.length < endCol) {
-            if (startCol + text.length > 0) text += ' ';
-            text += pick(WORDS);
+            text += FILE_TYPES[this.fileType].write(row, startCol + text.length === 0);
         }
 
         let existingLine = this.vim.lines[row] || '';
