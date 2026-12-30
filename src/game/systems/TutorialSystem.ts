@@ -60,9 +60,7 @@ export class TutorialSystem {
         this.engine = engine;
         this.isActive = true;
 
-        const cam = this.scene.cameras.main;
-        
-        this.instructionText = this.scene.add.text(cam.centerX, cam.centerY - 50, '', {
+        this.instructionText = this.scene.add.text(0, 0, '', {
             fontFamily: '"Press Start 2P", monospace',
             fontSize: '16px',
             color: '#e6b800', // warning color
@@ -72,7 +70,7 @@ export class TutorialSystem {
             padding: { x: 24, y: 24 }
         }).setOrigin(0.5).setDepth(100).setScrollFactor(0);
 
-        this.progressText = this.scene.add.text(cam.centerX, cam.centerY + 30, '', {
+        this.progressText = this.scene.add.text(0, 0, '', {
             fontFamily: '"Press Start 2P", monospace',
             fontSize: '12px',
             color: '#ffffff', // text
@@ -82,6 +80,7 @@ export class TutorialSystem {
             padding: { x: 16, y: 16 }
         }).setOrigin(0.5).setDepth(100).setScrollFactor(0);
 
+        this.layout();
         this.startStep(0);
         
         // Hook into cursor movement
@@ -98,9 +97,9 @@ export class TutorialSystem {
         };
         // Hook into Yank
         const origYank = this.engine.onYank;
-        this.engine.onYank = (pattern, reg) => {
-            if (origYank) origYank.call(this.engine, pattern, reg);
-            if (this.requireYank && (!this.requireReg || reg === this.requireReg)) {
+        this.engine.onYank = (pattern, reg, isCut) => {
+            if (origYank) origYank.call(this.engine, pattern, reg, isCut);
+            if (!isCut && this.requireYank && (!this.requireReg || reg === this.requireReg)) {
                 this.yankCompleted = true;
                 this.checkProgress();
             }
@@ -193,6 +192,13 @@ export class TutorialSystem {
                 this.checkProgress();
             }
         };
+    }
+
+    /** Centers the texts; call again when the screen size changes. */
+    layout(): void {
+        const cam = this.scene.cameras.main;
+        this.instructionText.setPosition(cam.centerX, cam.centerY - 50);
+        this.progressText.setPosition(cam.centerX, cam.centerY + 30);
     }
 
     private startStep(stepIndex: number) {
@@ -415,8 +421,8 @@ export class TutorialSystem {
                     this.searchRespawnTimer = null;
                     return;
                 }
-                if (this.searchBugRef && (this.searchBugRef.isDead || this.searchBugRef.hasExited)) {
-                    // Enemy was killed by towers or exited — spawn a new one
+                if (this.searchBugRef?.isDead) {
+                    // Enemy was killed by towers — spawn a new one
                     this.spawnSearchEnemy();
                     const newLabel = this.targetSearchQuery || 'a';
                     this.instructionText.setText(`Uh oh, there's a bug lurking nearby!\nSee the letter '${newLabel}' over its head?\n\nType /${newLabel} and press Enter to search and zap it!`);

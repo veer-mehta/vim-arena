@@ -1,5 +1,4 @@
 export interface TowerType {
-	readonly char: string;
 	readonly name: string;
 	readonly maxHp: number;
 	readonly damage: number;
@@ -7,7 +6,6 @@ export interface TowerType {
 	readonly fireRate: number;        // shots per second
 	readonly projectileSpeed: number; // px per second
 	readonly color: number;           // hex tint for HP bar
-	readonly scoreValue: number;      // score per enemy kill
 	readonly pattern: string[];       // multi-character pattern
 	readonly isAoe?: boolean;         // true if attacks deal AoE damage
 	readonly explosionRadius?: number; // optional explosion radius for bomb projectile
@@ -16,7 +14,6 @@ export interface TowerType {
 // Tower patterns based on the provided image
 export const TOWER_TYPES: Record<string, TowerType> = {
 	'sniper': {
-		char: '#',
 		name: 'Sniper Tower',
 		maxHp: 3,
 		damage: 1,
@@ -24,7 +21,6 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		fireRate: 1.0,        // faster
 		projectileSpeed: 1000,
 		color: 0xffffff,
-		scoreValue: 10,
 		pattern: [
 			'  |  ',
 			'  •  ',
@@ -32,7 +28,6 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		]
 	},
 	'rapid': {
-		char: '@',
 		name: 'Rapid Tower',
 		maxHp: 3,
 		damage: 1,
@@ -40,7 +35,6 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		fireRate: 4.0,        // machine gun
 		projectileSpeed: 800,
 		color: 0xe6b800,      // Yellow
-		scoreValue: 10,
 		pattern: [
 			' / \\ ',
 			'  •  ',
@@ -48,7 +42,6 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		]
 	},
 	'pulse': {
-		char: '*',
 		name: 'Pulse Tower',
 		maxHp: 4,
 		damage: 1,
@@ -56,7 +49,6 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		fireRate: 2.5,
 		projectileSpeed: 1200,
 		color: 0xb32d2d,      // Dull Red
-		scoreValue: 15,
 		isAoe: true,
 		pattern: [
 			'  *  ',
@@ -67,7 +59,6 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		]
 	},
 	'bomb': {
-		char: 'B',
 		name: 'Bomb Tower',
 		maxHp: 4,
 		damage: 2,
@@ -75,7 +66,6 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		fireRate: 0.5,
 		projectileSpeed: 300,
 		color: 0xff7733,
-		scoreValue: 20,
 		explosionRadius: 64,
 		pattern: [
 			' (o) ',
@@ -85,10 +75,7 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 	}
 };
 
-export function getTowerType(char: string): TowerType | null {
-	return TOWER_TYPES[char] ?? null;
-}
-
-export function getTowerTypeByName(name: string): TowerType | null {
-	return Object.values(TOWER_TYPES).find(type => type.name === name) ?? null;
+/** Energy to build a pattern: one per cell of its bounding box. */
+export function getBaseCost(pattern: string[]): number {
+	return Math.max(...pattern.map(line => line.length)) * pattern.length;
 }

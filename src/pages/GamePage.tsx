@@ -20,9 +20,7 @@ export default function GamePage({ mode }: { mode?: string }) {
     useEffect(() => {
         if (isLoading || !user || !containerRef.current) return;
 
-        // Listen for game-over event from Phaser
-        const handleGameOver = () => {
-            // Destroy the Phaser game and go back to dashboard
+        (window as any).__vimArenaQuit = () => {
             if (gameRef.current) {
                 gameRef.current.destroy(true);
                 gameRef.current = null;
@@ -30,9 +28,6 @@ export default function GamePage({ mode }: { mode?: string }) {
             navigate('/dashboard');
         };
 
-        (window as any).__vimArenaGameOver = handleGameOver;
-        (window as any).__vimArenaQuit = handleGameOver;
-        
         (window as any).__vimArenaLeaderboard = () => {
             if (gameRef.current) {
                 gameRef.current.destroy(true);
@@ -66,10 +61,17 @@ export default function GamePage({ mode }: { mode?: string }) {
             scene: [MainGame],
         };
 
-        gameRef.current = new Game(config);
+        // The grid is sized from this font, so it must be ready before the game starts.
+        // If it cannot be loaded, the game runs with the fallback font.
+        let isUnmounted = false;
+        document.fonts.load('20px "Press Start 2P"')
+            .catch(e => console.error('Failed to load the game font', e))
+            .then(() => {
+                if (!isUnmounted) gameRef.current = new Game(config);
+            });
 
         return () => {
-            (window as any).__vimArenaGameOver = undefined;
+            isUnmounted = true;
             if (gameRef.current) {
                 gameRef.current.destroy(true);
                 gameRef.current = null;

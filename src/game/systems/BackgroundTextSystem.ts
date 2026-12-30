@@ -73,7 +73,7 @@ export class BackgroundTextSystem {
             } else {
                 newLine += text[c];
                 if (text[c] !== ' ') {
-                    this.vim.backgroundCells.add(row * 4096 + globalCol);
+                    this.vim.buffer.setBackground(row, globalCol, true);
                 }
             }
         }
@@ -84,10 +84,6 @@ export class BackgroundTextSystem {
 
         this.vim.lines[row] = newLine;
         this.generatedCols.set(row, Math.max(this.generatedCols.get(row) || 0, startCol + text.length));
-    }
-
-    extendIfNeeded(currentLastRow: number, targetCols: number): void {
-        this.ensureVisiblePopulated(currentLastRow, currentLastRow + 10, targetCols);
     }
 
     ensureVisiblePopulated(startRow: number, endRow: number, targetCols: number): void {

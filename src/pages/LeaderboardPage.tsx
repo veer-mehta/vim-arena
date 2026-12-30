@@ -3,12 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { NavBar } from '../components/NavBar';
 import { VimLayout } from '../components/VimLayout';
+import { apiFetch } from '../api';
 
 interface ScoreEntry {
     _id: string;
     playerName: string;
     score: number;
     date: string;
+    isMe: boolean;
 }
 
 function timeAgo(dateStr: string): string {
@@ -43,9 +45,10 @@ const RANK_MARKERS = ['★', '◆', '◇'];
 
 export default function LeaderboardPage() {
     const navigate       = useNavigate();
-    const { user, logout } = useAuth();
+    const { logout } = useAuth();
     const [scores, setScores]     = useState<ScoreEntry[]>([]);
     const [loading, setLoading]   = useState(true);
+    const [failed, setFailed]     = useState(false);
     const [commandBuffer, setCommandBuffer] = useState('');
     const [vimMode, setVimMode] = useState<'NORMAL' | 'COMMAND' | 'SEARCH'>('NORMAL');
 
@@ -125,15 +128,15 @@ export default function LeaderboardPage() {
     }, [navigate]);
 
     useEffect(() => {
-        fetch(`${import.meta.env.VITE_API_URL}/scores`)
+        apiFetch('/scores')
             .then(r => r.json())
-            .then((data: ScoreEntry[]) => { setScores(data); setLoading(false); })
-            .catch(() => setLoading(false));
+            .then(setScores)
+            .catch(e => {
+                console.error('Failed to load scores', e);
+                setFailed(true);
+            })
+            .finally(() => setLoading(false));
     }, []);
-
-    const myName = user
-        ? (user.name === 'Guest' ? 'GUEST' : user.name.substring(0, 10).toUpperCase())
-        : '';
 
     const rankOf = (entry: ScoreEntry) => scores.indexOf(entry);
 
@@ -171,7 +174,7 @@ export default function LeaderboardPage() {
                     {loading ? (
                         <div style={{ padding: '40px', color: 'var(--text-dim)', fontSize: '12px' }}>LOADING RECORDS...</div>
                     ) : displayedScores.length === 0 ? (
-                        <div style={{ padding: '40px', color: 'var(--text-dim)', fontSize: '12px' }}>NO DATA AVAILABLE</div>
+                        <div style={{ padding: '40px', color: 'var(--text-dim)', fontSize: '12px' }}>{failed ? 'COULD NOT LOAD SCORES, TRY AGAIN LATER' : 'NO DATA AVAILABLE'}</div>
                     ) : (
                         <div>
                             {/* Headers */}
@@ -196,7 +199,7 @@ export default function LeaderboardPage() {
                             <div style={{ maxHeight: 'calc(100vh - 400px)', overflowY: 'auto' }}>
                                 {displayedScores.map((entry) => {
                                     const i = rankOf(entry);
-                                    const isMe = entry.playerName === myName;
+                                    const isMe = entry.isMe;
                                     const isTop = i < 3;
 
                                     return (

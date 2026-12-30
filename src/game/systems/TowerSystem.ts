@@ -2,6 +2,7 @@ import { Scene } from 'phaser';
 import { Tower } from '../entities/Tower';
 import { TowerType, TOWER_TYPES } from '../entities/TowerTypes';
 import { VimEngine } from '../vim/VimEngine';
+import { cellKey } from '../vim/TextBuffer';
 import { ClipboardSystem } from './ClipboardSystem';
 import { GameState } from '../GameState';
 
@@ -42,7 +43,7 @@ export class TowerSystem {
         this.centerCol = centerCol;
         this.clipboardSystem = new ClipboardSystem(gameState);
         this.vim.onPaste = (row, col, reg) => this.handlePaste(row, col, reg);
-        this.vim.onYank = (pattern, reg) => this.clipboardSystem.yankPattern(pattern, reg);
+        this.vim.onYank = (pattern, reg, isCut) => this.clipboardSystem.yankPattern(pattern, reg, isCut);
         this.placeInitialTowers();
     }
 
@@ -65,7 +66,7 @@ export class TowerSystem {
             this.vim.lines[lineIndex] = before + pLine + after;
             
             for (let c = 0; c < pLine.length; c++) {
-                this.vim.backgroundCells.delete(lineIndex * 4096 + startCol + c);
+                this.vim.buffer.setBackground(lineIndex, startCol + c, false);
             }
         }
     }
@@ -90,6 +91,9 @@ export class TowerSystem {
         }
 
         const { towerType } = entry;
+        col = Math.max(0, Math.floor(col));
+        row = Math.max(0, Math.floor(row));
+
         this.writePatternToBuffer(col, row, towerType.pattern);
 
         let towerId = Object.keys(TOWER_TYPES).find(k => TOWER_TYPES[k].name === towerType.name);
@@ -97,9 +101,37 @@ export class TowerSystem {
             towerId = `dynamic_${col}_${row}_${Date.now()}`;
             this.dynamicTowerTypes.set(towerId, towerType);
         }
-        this.towerPatterns.set(`${col},${row}`, { type: towerId, startCol: col, startRow: row });
+
+        const key = `${col},${row}`;
+        const patternWidth = Math.max(...towerType.pattern.map(p => p.length));
+        const patternHeight = towerType.pattern.length;
+
+        // Clean up any previous tower at this exact key before re-registering
+        const existingTower = this.towers.get(key);
+        if (existingTower) {
+            existingTower.destroy();
+            this.towers.delete(key);
+            this.rebuildTowerCells();
+        }
+
+        this.towerPatterns.set(key, { type: towerId, startCol: col, startRow: row });
+        this.registerTowerCells(col, row, towerType.pattern);
+
+        const wx = this.gutterWidth + (col * this.fontWidth) + (patternWidth * this.fontWidth) / 2;
+        const wy = (row * this.fontHeight) + (patternHeight * this.fontHeight) / 2;
+
+        const newTower = new Tower(
+            this.scene, col, row, wx, wy, towerType,
+            patternWidth * this.fontWidth, patternHeight * this.fontHeight,
+            this.gutterWidth, this.fontWidth, this.fontHeight,
+            col, row
+        );
+        this.towers.set(key, newTower);
+        this.onTowerCreated?.(towerType.name, col, row);
+
         this.vim.onRenderAll?.();
         this.scanAll();
+        this.gameState.setTowerCount(this.countShootingTowers());
     }
 
     get clipboard(): ClipboardSystem { return this.clipboardSystem; }
@@ -114,23 +146,21 @@ export class TowerSystem {
 
     /** Returns true if the buffer cell (col, row) is part of any live tower's pattern. */
     public isPartOfTower(col: number, row: number): boolean {
-        return this.occupiedTowerCells.has(row * 4096 + col);
+        return this.occupiedTowerCells.has(cellKey(row, col));
     }
 
     private registerTowerCells(startCol: number, startRow: number, pattern: string[]): void {
         for (let r = 0; r < pattern.length; r++) {
             for (let c = 0; c < pattern[r].length; c++) {
-                this.occupiedTowerCells.add((startRow + r) * 4096 + (startCol + c));
+                this.occupiedTowerCells.add(cellKey(startRow + r, startCol + c));
             }
         }
     }
 
-    private unregisterTowerCells(startCol: number, startRow: number, pattern: string[]): void {
-        for (let r = 0; r < pattern.length; r++) {
-            for (let c = 0; c < pattern[r].length; c++) {
-                this.occupiedTowerCells.delete((startRow + r) * 4096 + (startCol + c));
-            }
-        }
+    /** Call after removing a tower. Towers can overlap, so its cells may still belong to another one. */
+    private rebuildTowerCells(): void {
+        this.occupiedTowerCells.clear();
+        for (const tower of this.towers.values()) this.registerTowerCells(tower.col, tower.row, tower.type.pattern);
     }
 
     private countShootingTowers(): number {
@@ -156,9 +186,9 @@ export class TowerSystem {
             }
             if (mismatch) {
                 this.onTowerDeletedByEdit?.(towerType.name ?? info.type, info.startCol, info.startRow);
-                this.unregisterTowerCells(info.startCol, info.startRow, towerType.pattern);
                 tower.destroy();
                 this.towers.delete(key);
+                this.rebuildTowerCells();
                 this.towerPatterns.delete(key);
                 this.dynamicTowerTypes.delete(info.type);
             }
@@ -166,8 +196,14 @@ export class TowerSystem {
 
         // Detect new tower patterns on this row
         const currentLine = lines[row] || '';
-        for (const [typeId, towerType] of Object.entries(TOWER_TYPES)) {
+        const allTypes: Array<[string, TowerType]> = [
+            ...Object.entries(TOWER_TYPES),
+            ...Array.from(this.dynamicTowerTypes.entries())
+        ];
+
+        for (const [typeId, towerType] of allTypes) {
             const firstLine = towerType.pattern[0];
+            if (!firstLine) continue;
             let search = 0;
             while (true) {
                 const foundCol = currentLine.indexOf(firstLine, search);
@@ -179,7 +215,7 @@ export class TowerSystem {
                     const nextLine = lines[row + r] || '';
                     for (let c = 0; c < towerType.pattern[r].length; c++) {
                         if (nextLine[foundCol + c] !== towerType.pattern[r][c]) { match = false; break; }
-                        if (towerType.pattern[r][c] !== ' ' && this.vim.backgroundCells.has((row + r) * 4096 + foundCol + c)) {
+                        if (towerType.pattern[r][c] !== ' ' && this.vim.isBackground(row + r, foundCol + c)) {
                             hasBackgroundCell = true;
                         }
                     }
@@ -187,7 +223,7 @@ export class TowerSystem {
 
                 const key = `${foundCol},${row}`;
                 if (match && !hasBackgroundCell && !this.towers.has(key)) {
-                    const patternWidth = towerType.pattern[0].length;
+                    const patternWidth = Math.max(...towerType.pattern.map(p => p.length));
                     const patternHeight = towerType.pattern.length;
                     
                     const wx = this.gutterWidth + (foundCol * this.fontWidth) + (patternWidth * this.fontWidth) / 2;
@@ -227,13 +263,13 @@ export class TowerSystem {
             if (info) {
                 const towerType = this.getTowerTypeById(info.type);
                 if (towerType) {
-                    this.unregisterTowerCells(info.startCol, info.startRow, towerType.pattern);
+                    this.rebuildTowerCells();
                     for (let i = 0; i < towerType.pattern.length; i++) {
                         const li = info.startRow + i;
                         if (li < this.vim.lines.length) {
                             for (let c = 0; c < towerType.pattern[i].length; c++) {
                                 if (towerType.pattern[i][c] !== ' ') {
-                                    this.vim.backgroundCells.add(li * 4096 + info.startCol + c);
+                                    this.vim.buffer.setBackground(li, info.startCol + c, true);
                                 }
                             }
                             this.vim.onRenderRow?.(li);

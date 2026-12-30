@@ -1,7 +1,5 @@
 import { Scene, GameObjects } from 'phaser';
 
-export type EnemyDirection = 'left' | 'right' | 'up' | 'down';
-
 const CHARS = ['/', '#', '@', '!', '*'];
 
 export class Enemy {
@@ -13,7 +11,6 @@ export class Enemy {
 	public readonly attackDamage: number = 1;
 	public attackCooldown: number = 0;
 	public isDead: boolean = false;
-	public hasExited: boolean = false;
 	public targetX: number;
 	public targetY: number;
 	public readonly label: string | null = null;
@@ -98,7 +95,7 @@ export class Enemy {
 	}
 
 	update(delta: number): void {
-		if (this.isDead || this.hasExited) return;
+		if (this.isDead) return;
 		if (this.frozen) {
 			// Still update visual position but don't move
 			if ((this.body as any).labelChild) {

@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { NavBar } from '../components/NavBar';
 import { VimLayout } from '../components/VimLayout';
+import { ApiError, apiFetch } from '../api';
+import { TOWER_TYPES, getBaseCost } from '../game/entities/TowerTypes';
 
 interface PersonalStats {
     gamesPlayed: number;
@@ -29,7 +31,7 @@ function useCountUp(target: number, duration = 800) {
 export default function DashboardPage() {
     const { user, logout, isLoading } = useAuth();
     const navigate = useNavigate();
-    const [stats, setStats] = useState<PersonalStats>({ gamesPlayed: 0, bestScore: 0 });
+    const [stats, setStats] = useState<PersonalStats | null>(null);
     const [commandBuffer, setCommandBuffer] = useState('');
 
     const cmdRef = useRef(commandBuffer);
@@ -38,10 +40,10 @@ export default function DashboardPage() {
     const pendingG = useRef(false);
     const [vimMode, setVimMode] = useState<'NORMAL' | 'COMMAND'>('NORMAL');
 
-    const gamesDisplay  = useCountUp(stats.gamesPlayed);
-    const scoreDisplay  = useCountUp(stats.bestScore);
+    const gamesDisplay  = useCountUp(stats?.gamesPlayed ?? 0);
+    const scoreDisplay  = useCountUp(stats?.bestScore ?? 0);
 
-    const isGuest = user?.name === 'Guest';
+    const isGuest = !user?.token;
     const handleLogout = () => { logout(); navigate('/', { replace: true }); };
 
     useEffect(() => {
@@ -135,16 +137,15 @@ export default function DashboardPage() {
     }, [navigate]);
 
     useEffect(() => {
-        if (!user || !user.name) return;
-        const name = user.name === 'Guest' ? 'GUEST' : user.name.substring(0, 10).toUpperCase();
-        fetch(`${import.meta.env.VITE_API_URL}/scores?player=${encodeURIComponent(name)}`)
+        if (!user?.token) return;
+        apiFetch('/me/stats')
             .then(r => r.json())
-            .then((data: any[]) => setStats({
-                gamesPlayed: data.length,
-                bestScore: data.length > 0 ? Math.max(...data.map((d: any) => d.score)) : 0,
-            }))
-            .catch(() => {});
-    }, [user]);
+            .then(setStats)
+            .catch(e => {
+                if (e instanceof ApiError && e.status === 401) logout(); // the login has expired
+                else console.error('Failed to load stats', e);
+            });
+    }, [user, logout]);
 
     if (isLoading || !user) return null;
 
@@ -181,13 +182,19 @@ export default function DashboardPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '32px', marginBottom: '80px' }}>
                     <div style={{ padding: '32px', background: 'var(--bg-alt)', borderRadius: '4px', border: '1px solid var(--border)' }}>
                         <div style={{ fontSize: '10px', color: 'var(--text-dim)', marginBottom: '8px', letterSpacing: '2px' }}>SESSIONS</div>
-                        <div style={{ fontSize: '42px', fontWeight: 'bold', fontFamily: '"Press Start 2P", monospace' }}>{gamesDisplay}</div>
+                        <div style={{ fontSize: '42px', fontWeight: 'bold', fontFamily: '"Press Start 2P", monospace' }}>{stats ? gamesDisplay : '-'}</div>
                     </div>
                     <div style={{ padding: '32px', background: 'var(--bg-alt)', borderRadius: '4px', border: '1px solid var(--border)' }}>
                         <div style={{ fontSize: '10px', color: 'var(--text-dim)', marginBottom: '8px', letterSpacing: '2px' }}>BEST PERFORMANCE</div>
-                        <div style={{ fontSize: '42px', fontWeight: 'bold', fontFamily: '"Press Start 2P", monospace', color: 'var(--yellow)' }}>{scoreDisplay}</div>
+                        <div style={{ fontSize: '42px', fontWeight: 'bold', fontFamily: '"Press Start 2P", monospace', color: 'var(--yellow)' }}>{stats ? scoreDisplay : '-'}</div>
                     </div>
                 </div>
+
+                {isGuest && (
+                    <div style={{ marginTop: '-56px', marginBottom: '80px', fontSize: '12px', color: 'var(--text-dim)' }}>
+                        Sign in with Google to keep track of your sessions.
+                    </div>
+                )}
 
                 {/* How to Play Section */}
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: '64px' }}>
@@ -209,8 +216,8 @@ export default function DashboardPage() {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
                             {[
                                 { key: 'hjkl', desc: 'Move your cursor around the grid' },
-                                { key: 'i', desc: 'Enter Insert mode to start building' },
-                                { key: 's / r / p / b', desc: 'Place a tower (Sniper, Rapid, Pulse, Bomb)' },
+                                { key: '"sp "rp "pp "bp', desc: 'Build a Sniper, Rapid, Pulse or Bomb tower' },
+                                { key: 'i', desc: 'Enter Insert mode and type walls that hurt enemies' },
                                 { key: 'ESC', desc: 'Return to Normal mode' },
                                 { key: 'v → y → p', desc: 'Select a region, copy it, paste it elsewhere' },
                                 { key: ':ult', desc: 'Fire your Ultimate ability (costs 20 energy)' },
@@ -242,23 +249,23 @@ export default function DashboardPage() {
                         <h3 style={{ fontSize: '11px', color: 'var(--yellow)', letterSpacing: '2px', marginBottom: '24px', fontFamily: '"Press Start 2P", monospace' }}>3. YOUR TOWERS</h3>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '20px' }}>
                             {[
-                                { n: 'SNIPER', reg: '"sp', p: '  |  \n  •  \n / \\ ', s: 'Long range, single target', dmg: 1, rng: 400, spd: '1.0/s', hp: 3, cost: '9E' },
-                                { n: 'RAPID', reg: '"rp', p: ' / \\ \n  •  \n \\ / ', s: 'Fast fire, short range', dmg: 1, rng: 120, spd: '4.0/s', hp: 3, cost: '9E' },
-                                { n: 'PULSE', reg: '"pp', p: '  *  \n * * \n* O *\n * * \n  *  ', s: 'Area of effect splash', dmg: 1, rng: 250, spd: '2.5/s', hp: 4, cost: '25E' },
-                                { n: 'BOMB', reg: '"bp', p: ' (o) \n  •  \n [B] ', s: 'Slow fire, group damage', dmg: 2, rng: 220, spd: '0.5/s', hp: 4, cost: '9E' },
+                                { ...TOWER_TYPES.sniper, reg: '"sp', summary: 'Long range, single target' },
+                                { ...TOWER_TYPES.rapid, reg: '"rp', summary: 'Fast fire, short range' },
+                                { ...TOWER_TYPES.pulse, reg: '"pp', summary: 'Area of effect splash' },
+                                { ...TOWER_TYPES.bomb, reg: '"bp', summary: 'Slow fire, group damage' },
                             ].map(t => (
-                                <div key={t.n} style={{ padding: '20px', border: '1px solid var(--border)', borderRadius: '4px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '12px' }}>
-                                    <div style={{ fontSize: '11px', color: 'var(--text)', fontFamily: '"Press Start 2P", monospace', fontWeight: 'bold' }}>{t.n}</div>
-                                    <pre style={{ fontSize: '13px', color: 'var(--yellow)', lineHeight: '1.2', fontFamily: '\'JetBrains Mono\', \'Fira Code\', monospace', fontWeight: 'bold', margin: 0 }}>{t.p}</pre>
-                                    <code style={{ fontSize: '12px', color: 'var(--yellow)', fontFamily: '\'JetBrains Mono\', \'Fira Code\', monospace', fontWeight: 'bold', background: 'rgba(255,255,255,0.06)', padding: '4px 10px', borderRadius: '3px', border: '1px solid var(--border)' }}>{t.reg}</code>
-                                    <div style={{ fontSize: '11px', color: 'var(--text-dim)', fontFamily: '\'JetBrains Mono\', monospace' }}>{t.s}</div>
+                                <div key={t.name} style={{ padding: '20px', border: '1px solid var(--border)', borderRadius: '4px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '12px' }}>
+                                    <div style={{ fontSize: '11px', color: 'var(--text)', fontFamily: '"Press Start 2P", monospace', fontWeight: 'bold' }}>{t.name.replace(' Tower', '').toUpperCase()}</div>
+                                    <pre style={{ fontSize: '13px', color: 'var(--yellow)', lineHeight: '1.2', fontFamily: '\'JetBrains Mono\', \'Fira Code\', monospace', fontWeight: 'bold', margin: 0 }}>{t.pattern.join('\n')}</pre>
+                                    <code style={{ fontSize: '12px', color: 'var(--yellow)', fontFamily: '\'JetBrains Mono\', \'Fira Code\', monospace', fontWeight: 'bold', background: 'rgba(255,255,255,0.06)', padding: '4px 10px', borderRadius: '3px', border: '1px solid var(--border)' }}>{t.reg} ({getBaseCost(t.pattern)}E)</code>
+                                    <div style={{ fontSize: '11px', color: 'var(--text-dim)', fontFamily: '\'JetBrains Mono\', monospace' }}>{t.summary}</div>
                                     
                                     {/* Tower Stats */}
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', width: '100%', borderTop: '1px dashed var(--border)', paddingTop: '10px', marginTop: '4px', fontSize: '11px', fontFamily: '\'JetBrains Mono\', \'Fira Code\', monospace', fontWeight: 'bold' }}>
-                                        <div style={{ color: 'var(--text-dim)', textAlign: 'left' }}>DMG: <span style={{ color: '#ffffff' }}>{t.dmg}</span></div>
-                                        <div style={{ color: 'var(--text-dim)', textAlign: 'right' }}>RNG: <span style={{ color: '#ffffff' }}>{t.rng}</span></div>
-                                        <div style={{ color: 'var(--text-dim)', textAlign: 'left' }}>SPD: <span style={{ color: '#ffffff' }}>{t.spd}</span></div>
-                                        <div style={{ color: 'var(--text-dim)', textAlign: 'right' }}>HP: <span style={{ color: '#ffffff' }}>{t.hp}</span></div>
+                                        <div style={{ color: 'var(--text-dim)', textAlign: 'left' }}>DMG: <span style={{ color: '#ffffff' }}>{t.damage}</span></div>
+                                        <div style={{ color: 'var(--text-dim)', textAlign: 'right' }}>RNG: <span style={{ color: '#ffffff' }}>{t.range}</span></div>
+                                        <div style={{ color: 'var(--text-dim)', textAlign: 'left' }}>SPD: <span style={{ color: '#ffffff' }}>{t.fireRate.toFixed(1)}/s</span></div>
+                                        <div style={{ color: 'var(--text-dim)', textAlign: 'right' }}>HP: <span style={{ color: '#ffffff' }}>{t.maxHp}</span></div>
                                     </div>
                                 </div>
                             ))}

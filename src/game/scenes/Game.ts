@@ -6,12 +6,19 @@ import { TowerSystem } from '../systems/TowerSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { BackgroundTextSystem } from '../systems/BackgroundTextSystem';
 import { TutorialSystem } from '../systems/TutorialSystem';
-import { THEMES, ThemeName } from '../../context/ThemeContext';
+import { THEMES } from '../../context/ThemeContext';
+import { apiFetch } from '../../api';
 
 const FONT_HEIGHT = 20;
 const SCROLLOFF_ROWS = 5;
 const SCROLLOFF_COLS = 5;
 const HUD_HEIGHT = 30;
+const PANEL_WIDTH = 320;
+// Text is drawn in blocks this many columns wide, so most sideways moves need no redraw
+const RENDER_BLOCK_COLS = 20;
+// Firefox opens its own search on / and '
+const BROWSER_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', '/', "'"];
+const SAVE_COMMAND = /^:(wq?)(?:\s+(.+))?$/;
 
 export class Game extends Scene {
 	// --- Vim layer ---
@@ -56,8 +63,7 @@ export class Game extends Scene {
 	private hudPosText!: GameObjects.Text;
 	private gameAreaStartX: number = 0;
 	private registersUIDirty: boolean = true;
-	private commandsBuilt: boolean = false;
-	private staticCommandEntries: GameObjects.Text[] = [];
+	private commandEntries: GameObjects.Text[] = [];
 
 	// --- Tower event log ---
 	private towerLog: Array<{ ts: number; kind: 'create' | 'destroy' | 'edit'; name: string; col: number; row: number }> = [];
@@ -67,6 +73,33 @@ export class Game extends Scene {
 
 
 	private gameOverCommand: string = '';
+	private isSaving: boolean = false;
+
+	// --- Objects that follow the screen edges when the window is resized ---
+	private screenSize = { width: 0, height: 0 };
+	private stickRight: Array<GameObjects.Text | GameObjects.Rectangle> = [];
+	private stickBottom: Array<GameObjects.Text | GameObjects.Rectangle> = [];
+	private stretchX: GameObjects.Rectangle[] = [];
+	private stretchY: GameObjects.Rectangle[] = [];
+
+	/** Phaser reuses this object on restart, so everything a finished game left behind must be cleared. */
+	init() {
+		this.rowTextsBg.clear();
+		this.rowTextsFg.clear();
+		this.lineNumbers = [];
+		this.clipboardEntries = [];
+		this.commandEntries = [];
+		this.towerLog = [];
+		this.firstVisibleRow = 0;
+		this.firstVisibleCol = 0;
+		this.gameOverCommand = '';
+		this.isSaving = false;
+		this.tutorialSystem = undefined;
+		this.stickRight = [];
+		this.stickBottom = [];
+		this.stretchX = [];
+		this.stretchY = [];
+	}
 
 	create() {
 		const T = THEMES.minimal;
@@ -75,32 +108,21 @@ export class Game extends Scene {
 		cam.setBackgroundColor(T.bg);
 		cam.setBounds(0, 0, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 
-		// --- Measure font ---
+		// --- Measure font (GamePage has loaded it before starting the game) ---
 		this.engine = new VimEngine();
-		const measure = () => {
-			const tmp = this.add.text(0, 0, 'X'.repeat(50), { fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, resolution: 3 });
-			this.fontWidth = tmp.width / 50;
-			tmp.destroy();
-		};
-		measure();
-		if ((document as any).fonts) {
-			(document as any).fonts.ready.then(() => {
-				measure();
-				this.updateCursorPosition();
-				this.renderText();
-			});
-		}
+		const sample = this.add.text(0, 0, 'X'.repeat(50), { fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, resolution: 3 });
+		this.fontWidth = sample.width / 50;
+		sample.destroy();
 
 		this.gameAreaStartX = 80;
 
 		// --- Clipboard Panel (fills right area) ---
-		const clipboardPanelWidth = 320;
-		const clipboardX = cam.width - clipboardPanelWidth;
-		this.clipboardBg = this.add.rectangle(clipboardX, 0, clipboardPanelWidth, cam.height, T.phaserBgAlt);
+		const clipboardX = cam.width - PANEL_WIDTH;
+		this.clipboardBg = this.add.rectangle(clipboardX, 0, PANEL_WIDTH, cam.height, T.phaserBgAlt);
 		this.clipboardBg.setOrigin(0, 0).setScrollFactor(0).setDepth(41);
 
 		// Add left border to clipboard
-		this.add.rectangle(clipboardX, 0, 1, cam.height, T.phaserBorder).setOrigin(0, 0).setDepth(42).setScrollFactor(0);
+		const clipboardBorder = this.add.rectangle(clipboardX, 0, 1, cam.height, T.phaserBorder).setOrigin(0, 0).setDepth(42).setScrollFactor(0);
 
 		this.clipboardTitle = this.add.text(clipboardX + 20, 24, 'REGISTERS', {
 			fontFamily: '"Press Start 2P", monospace', fontSize: '12px', color: T.phaserText, resolution: 3
@@ -120,20 +142,13 @@ export class Game extends Scene {
 		this.visualRect.setOrigin(0, 0).setDepth(9).setVisible(false);
 
 		// --- Line numbers ---
-		const visibleLines = Math.ceil(cam.height / FONT_HEIGHT) + 2;
-		for (let i = 0; i < visibleLines; i++) {
-			const t = this.add.text(this.gameAreaStartX - this.fontWidth - 10, i * FONT_HEIGHT, '', {
-				fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, color: '#303642', align: 'right', resolution: 3
-			});
-			t.setOrigin(1, 0).setScrollFactor(0, 1).setDepth(50);
-			this.lineNumbers.push(t);
-		}
+		this.addLineNumbers();
 
 		// --- Initialize systems ---
 		this.gameState = new GameState();
 		this.enemySystem = new EnemySystem(this, this.gameState, this.gameAreaStartX, this.fontWidth, FONT_HEIGHT);
 		// Calculate game area columns to center towers
-		const gameAreaWidth = cam.width - clipboardPanelWidth;
+		const gameAreaWidth = cam.width - PANEL_WIDTH;
 		const gameAreaCols = Math.floor(gameAreaWidth / this.fontWidth);
 		const centerCol = Math.floor(gameAreaCols / 2);
 
@@ -167,7 +182,7 @@ export class Game extends Scene {
 		// --- Vim engine events ---
 		this.engine.getViewport = () => {
 			const cam = this.cameras.main;
-			const gameAreaWidth = cam.width - this.gameAreaStartX - 320;
+			const gameAreaWidth = cam.width - this.gameAreaStartX - PANEL_WIDTH;
 			const visibleCols = Math.floor(gameAreaWidth / this.fontWidth);
 			const visibleRows = Math.floor(cam.height / FONT_HEIGHT);
 			const firstRow = Math.floor(cam.scrollY / FONT_HEIGHT);
@@ -188,12 +203,6 @@ export class Game extends Scene {
 			this.towerSystem.scanRow(row);
 		};
 
-		if (this.registry.get('mode') === 'tutorial') {
-			this.tutorialSystem = new TutorialSystem(this, this.engine);
-			this.enemySystem.spawnEnabled = false;
-			this.gameState.energy = 9999;
-			if (this.gameState.onEnergyChange) this.gameState.onEnergyChange(this.gameState.energy);
-		}
 		this.engine.onEnergyCost = (amount: number) => {
 			if (this.gameState.tryConsumeEnergy(amount)) return true;
 			this.flashEnergyHUD();
@@ -204,6 +213,7 @@ export class Game extends Scene {
 		this.gameState.onGameOver = () => this.showGameOver();
 
 		this.engine.onQuit = () => this.quitToDashboard();
+		this.engine.onSaveQuit = name => this.endGameAndSave(name);
 		this.engine.onLeaderboard = () => {
 			if ((window as any).__vimArenaLeaderboard) {
 				(window as any).__vimArenaLeaderboard();
@@ -214,7 +224,7 @@ export class Game extends Scene {
 
 		this.engine.onUltimate = () => {
 			if (this.gameState.tryUltimate()) {
-				const rect = this.add.rectangle(0, 0, cam.width, cam.height, 0xffffff, 0.8);
+				const rect = this.add.rectangle(0, 0, this.cameras.main.width, this.cameras.main.height, 0xffffff, 0.8);
 				rect.setOrigin(0, 0).setDepth(400).setScrollFactor(0);
 				this.tweens.add({
 					targets: rect,
@@ -224,24 +234,15 @@ export class Game extends Scene {
 				});
 
 				for (const enemy of this.enemySystem.activeEnemies) {
-					if (!enemy.isDead && !enemy.hasExited) {
-						enemy.takeDamage(100);
-						if (enemy.isDead) {
-							this.gameState.addKill();
-							this.towerSystem.clipboard.onEnemyKilled();
-						}
-					}
+					if (!enemy.isDead && enemy.takeDamage(100)) this.gameState.addKill();
 				}
 			}
 		};
 
-		// --- Tutorial / Powers Hint ---
-		const hintStyle = { fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#888888' };
-
 		// --- HUD and Overlays ---
 		const hudY = cam.height;
-		this.add.rectangle(0, hudY, cam.width, HUD_HEIGHT + 10, T.phaserBgAlt).setOrigin(0, 1).setDepth(100).setScrollFactor(0);
-		this.add.rectangle(0, hudY - HUD_HEIGHT, cam.width, 2, T.phaserBorder).setOrigin(0, 0).setDepth(102).setScrollFactor(0);
+		const hudBg = this.add.rectangle(0, hudY, cam.width, HUD_HEIGHT + 10, T.phaserBgAlt).setOrigin(0, 1).setDepth(100).setScrollFactor(0);
+		const hudBorder = this.add.rectangle(0, hudY - HUD_HEIGHT, cam.width, 2, T.phaserBorder).setOrigin(0, 0).setDepth(102).setScrollFactor(0);
 
 		// 1 & 2: Vim Position and Status (Far Left)
 		this.hudModeBg = this.add.rectangle(0, hudY, 110, HUD_HEIGHT, T.phaserAccentNum).setOrigin(0, 1).setDepth(101).setScrollFactor(0);
@@ -280,14 +281,6 @@ export class Game extends Scene {
 			this.hudMessageText.setText(leftStatus);
 		};
 
-		this.engine.onCommand = (cmd: string) => {
-			if (cmd === ':q!') {
-				this.quitToDashboard();
-				return;
-			}
-			// Other commands handled by engine or other systems
-		};
-
 		// Game over overlay (created but populated in showGameOver)
 		this.gameOverOverlay = this.add.rectangle(0, 0, cam.width, cam.height, 0x0d1117, 0.96)
 			.setOrigin(0, 0).setDepth(300).setScrollFactor(0).setVisible(false);
@@ -315,19 +308,39 @@ export class Game extends Scene {
 			fontFamily: '"Press Start 2P", monospace', fontSize: '10px', color: '#888888', resolution: 3
 		}).setOrigin(1, 0.5).setDepth(312).setScrollFactor(0).setVisible(false);
 
+		this.stickRight.push(this.clipboardBg, clipboardBorder, this.clipboardTitle, this.hudTime, this.hudScore, this.hudLives, this.hudEnergyBg, this.hudEnergy, this.gameOverStatusText);
+		this.stickBottom.push(
+			hudBg, hudBorder, this.hudModeBg, this.hudModeText, this.hudPosText, this.hudMessageText,
+			this.hudTime, this.hudScore, this.hudLives, this.hudEnergyBg, this.hudEnergy,
+			this.gameOverCmdBg, this.gameOverCmdBorder, this.gameOverCmdLine, this.gameOverCmdCursor, this.gameOverStatusText
+		);
+		this.stretchX.push(hudBg, hudBorder, this.gameOverOverlay, this.gameOverCmdBg, this.gameOverCmdBorder);
+		this.stretchY.push(this.clipboardBg, clipboardBorder, this.gameOverOverlay);
+		this.screenSize = { width: cam.width, height: cam.height };
+
+		const releaseKeys = () => this.engine.releaseKeys();
+		this.scale.on('resize', this.handleResize, this);
+		this.game.events.on('blur', releaseKeys);
+		this.events.once('shutdown', () => {
+			this.scale.off('resize', this.handleResize, this);
+			this.game.events.off('blur', releaseKeys);
+		});
+
+		// Last, because the tutorial wraps the engine callbacks set above
+		if (this.registry.get('mode') === 'tutorial') {
+			this.tutorialSystem = new TutorialSystem(this, this.engine);
+			this.enemySystem.spawnEnabled = false;
+			this.gameState.energy = 9999;
+		}
+
 		// --- Input ---
 		this.input.keyboard?.on('keydown', (event: KeyboardEvent) => {
+			if (this.isSaving) return;
 			if (this.gameState.isGameOver) {
 				if (event.key === 'Enter') {
-					if (this.gameOverCommand.startsWith(':w')) {
-						const parts = this.gameOverCommand.trim().split(/\s+/);
-						const name = parts.length > 1 ? parts.slice(1).join(' ') : undefined;
-
-						if (this.gameOverCommand.startsWith(':wq')) {
-							this.saveScoreAndQuit(name);
-						} else {
-							this.saveScoreAndRestart(name);
-						}
+					const save = SAVE_COMMAND.exec(this.gameOverCommand.trimEnd());
+					if (save) {
+						this.saveScore(save[1] === 'wq', save[2]);
 					} else if (this.gameOverCommand === ':q' || this.gameOverCommand === ':q!') {
 						this.quitToDashboard();
 					} else {
@@ -337,7 +350,9 @@ export class Game extends Scene {
 					}
 					return;
 				}
-				if (event.key === 'Backspace') {
+				if (event.key === 'Escape') {
+					this.gameOverCommand = '';
+				} else if (event.key === 'Backspace') {
 					this.gameOverCommand = this.gameOverCommand.slice(0, -1);
 				} else if (event.key.length === 1) {
 					if (event.key === ':' && this.gameOverCommand === '') {
@@ -350,8 +365,8 @@ export class Game extends Scene {
 				return;
 			}
 
-			// Prevent default browser scrolling for specific keys
-			if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) {
+			// Keep the browser from acting on keys the game uses
+			if (BROWSER_KEYS.includes(event.key)) {
 				event.preventDefault();
 			}
 			this.engine.handleKeyDown(event);
@@ -418,7 +433,7 @@ export class Game extends Scene {
 			if (this.cursorBlinkTimer > 530) {
 				this.cursorBlinkTimer = 0;
 				this.cursorVisible = !this.cursorVisible;
-				this.gameOverCmdCursor.setVisible(this.cursorVisible);
+				this.gameOverCmdCursor.setVisible(this.cursorVisible && !this.isSaving);
 			}
 			return;
 		}
@@ -464,10 +479,10 @@ export class Game extends Scene {
 				}
 			}
 		}
-		const gameAreaWidth = cam.width - this.gameAreaStartX - 320;
+		const gameAreaWidth = cam.width - this.gameAreaStartX - PANEL_WIDTH;
 		const visibleCols = Math.floor(gameAreaWidth / this.fontWidth);
-		const startCol = Math.max(0, this.firstVisibleCol - 5);
-		const endCol = startCol + visibleCols + 10;
+		const startCol = Math.floor(this.firstVisibleCol / RENDER_BLOCK_COLS) * RENDER_BLOCK_COLS;
+		const endCol = startCol + visibleCols + RENDER_BLOCK_COLS;
 
 		for (let r = startRow; r < endRow && r < this.engine.lines.length; r++) {
 			const line = this.engine.lines[r] ?? '';
@@ -551,7 +566,7 @@ export class Game extends Scene {
 
 		const cam = this.cameras.main;
 		const visibleRows = Math.floor(cam.height / FONT_HEIGHT);
-		const gameAreaWidth = cam.width - this.gameAreaStartX - 320;
+		const gameAreaWidth = cam.width - this.gameAreaStartX - PANEL_WIDTH;
 		const visibleCols = Math.floor(gameAreaWidth / this.fontWidth);
 
 		if (this.engine.cursorRow < this.firstVisibleRow + SCROLLOFF_ROWS)
@@ -595,6 +610,41 @@ export class Game extends Scene {
 		}
 	}
 
+	private addLineNumbers(): void {
+		const needed = Math.ceil(this.cameras.main.height / FONT_HEIGHT) + 2;
+		while (this.lineNumbers.length < needed) {
+			const t = this.add.text(this.gameAreaStartX - this.fontWidth - 10, 0, '', {
+				fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, color: '#303642', align: 'right', resolution: 3
+			});
+			t.setOrigin(1, 0).setScrollFactor(0, 1).setDepth(50);
+			this.lineNumbers.push(t);
+		}
+	}
+
+	private handleResize(size: { width: number; height: number }): void {
+		// After a screen rotation Phaser first reports the old size and then misses the new one
+		const parent = this.scale.parentSize;
+		if (size.width !== parent.width || size.height !== parent.height) {
+			this.scale.refresh();
+			return;
+		}
+
+		const dx = size.width - this.screenSize.width;
+		const dy = size.height - this.screenSize.height;
+		this.screenSize = { width: size.width, height: size.height };
+
+		for (const o of this.stickRight) o.x += dx;
+		for (const o of this.stickBottom) o.y += dy;
+		for (const o of this.stretchX) o.setSize(o.width + dx, o.height);
+		for (const o of this.stretchY) o.setSize(o.width, o.height + dy);
+
+		this.addLineNumbers();
+		this.registersUIDirty = true;
+		this.tutorialSystem?.layout();
+		this.updateCursorPosition();
+		if (this.gameState.isGameOver) this.showGameOver();
+	}
+
 	private updateHUD(): void {
 		const hpBars = '|'.repeat(this.gameState.towerCount);
 		const emptyBars = '.'.repeat(Math.max(0, 5 - this.gameState.towerCount));
@@ -626,7 +676,7 @@ export class Game extends Scene {
 	}
 
 	// ---- Game over ----
-	private async showGameOver(): Promise<void> {
+	private showGameOver(): void {
 		const T = THEMES.minimal;
 		const cam = this.cameras.main;
 		const w = cam.width;
@@ -635,14 +685,15 @@ export class Game extends Scene {
 		const panelX = (w - panelW) / 2;
 		const panelY = 40;
 		const panelH = h - 120;
-		const D = 302;
 
 		// Show full-screen dim
 		this.gameOverOverlay.setVisible(true);
+		const panel = this.gameOverContainer.setVisible(true);
+		panel.removeAll(true);
 
 		// ── Panel background ──────────────────────────────────────────────
-		const panelBg = this.add.rectangle(panelX, panelY, panelW, panelH, 0x0d1117, 0.98)
-			.setOrigin(0, 0).setDepth(D).setScrollFactor(0);
+		panel.add(this.add.rectangle(panelX, panelY, panelW, panelH, 0x0d1117, 0.98)
+			.setOrigin(0, 0).setScrollFactor(0));
 
 		// Border
 		const borderPts = [
@@ -652,7 +703,8 @@ export class Game extends Scene {
 			panelX, panelY + panelH,
 			panelX, panelY
 		];
-		const gfx = this.add.graphics().setDepth(D + 1).setScrollFactor(0);
+		const gfx = this.add.graphics().setScrollFactor(0);
+		panel.add(gfx);
 		gfx.lineStyle(1, T.phaserSuccessNum, 0.4);
 		gfx.strokePoints(borderPts.reduce((acc, v, i) => {
 			if (i % 2 === 0) acc.push({ x: v, y: borderPts[i + 1] });
@@ -660,12 +712,12 @@ export class Game extends Scene {
 		}, [] as { x: number; y: number }[]), true);
 
 		// ── Title bar ─────────────────────────────────────────────────────
-		this.add.rectangle(panelX, panelY, panelW, 40, T.phaserSuccessNum)
-			.setOrigin(0, 0).setDepth(D + 1).setScrollFactor(0);
-		this.add.text(panelX + panelW / 2, panelY + 20,
+		panel.add(this.add.rectangle(panelX, panelY, panelW, 40, T.phaserSuccessNum)
+			.setOrigin(0, 0).setScrollFactor(0));
+		panel.add(this.add.text(panelX + panelW / 2, panelY + 20,
 			'GAME OVER',
 			{ fontFamily: '"Press Start 2P", monospace', fontSize: '16px', color: '#000000', fontStyle: 'bold', resolution: 3 }
-		).setOrigin(0.5, 0.5).setDepth(D + 2).setScrollFactor(0);
+		).setOrigin(0.5, 0.5).setScrollFactor(0));
 
 		// ── Body content ──────────────────────────────────────────────────
 		let cy = panelY + 60; // current Y cursor inside panel
@@ -674,10 +726,10 @@ export class Game extends Scene {
 		const monoMd = { fontFamily: '"Press Start 2P", monospace', fontSize: '16px', resolution: 3 };
 
 		// Score banner
-		this.add.text(panelX + panelW / 2, cy,
+		panel.add(this.add.text(panelX + panelW / 2, cy,
 			`${this.gameState.kills} KILLS`,
 			{ fontFamily: '"Press Start 2P", monospace', fontSize: '42px', color: T.phaserText, resolution: 3 }
-		).setOrigin(0.5, 0).setDepth(D + 2).setScrollFactor(0);
+		).setOrigin(0.5, 0).setScrollFactor(0));
 		cy += 60;
 
 		// Divider
@@ -686,16 +738,16 @@ export class Game extends Scene {
 		cy += 20;
 
 		// Tower event log header
-		this.add.text(px, cy, 'SYSTEM LOGS', { fontFamily: '"Press Start 2P", monospace', color: T.phaserWarning, fontStyle: 'bold', fontSize: '20px', resolution: 3 })
-			.setOrigin(0, 0).setDepth(D + 2).setScrollFactor(0);
+		panel.add(this.add.text(px, cy, 'SYSTEM LOGS', { fontFamily: '"Press Start 2P", monospace', color: T.phaserWarning, fontStyle: 'bold', fontSize: '20px', resolution: 3 })
+			.setOrigin(0, 0).setScrollFactor(0));
 		cy += 35;
 
 		// Pull last 5 entries (most recent first) - reduced count to fit larger text
 		const logEntries = this.towerLog.slice(-5).reverse();
 		if (logEntries.length === 0) {
-			this.add.text(px + 4, cy, 'no events recorded',
+			panel.add(this.add.text(px + 4, cy, 'no events recorded',
 				{ ...monoSm, color: '#3b4252' }
-			).setOrigin(0, 0).setDepth(D + 2).setScrollFactor(0);
+			).setOrigin(0, 0).setScrollFactor(0));
 			cy += 25;
 		} else {
 			for (const entry of logEntries) {
@@ -715,12 +767,12 @@ export class Game extends Scene {
 					msg = `EDIT   ${entry.name}`;
 				}
 
-				this.add.text(px, cy, timeStr, { ...monoSm, color: '#3b4252' })
-					.setOrigin(0, 0).setDepth(D + 2).setScrollFactor(0);
-				this.add.text(px + 80, cy, prefix, { ...monoSm, color: msgColor })
-					.setOrigin(0, 0).setDepth(D + 2).setScrollFactor(0);
-				this.add.text(px + 120, cy, msg, { ...monoSm, color: '#d8dee9' })
-					.setOrigin(0, 0).setDepth(D + 2).setScrollFactor(0);
+				panel.add(this.add.text(px, cy, timeStr, { ...monoSm, color: '#3b4252' })
+					.setOrigin(0, 0).setScrollFactor(0));
+				panel.add(this.add.text(px + 80, cy, prefix, { ...monoSm, color: msgColor })
+					.setOrigin(0, 0).setScrollFactor(0));
+				panel.add(this.add.text(px + 120, cy, msg, { ...monoSm, color: '#d8dee9' })
+					.setOrigin(0, 0).setScrollFactor(0));
 				cy += 25;
 			}
 		}
@@ -740,41 +792,45 @@ export class Game extends Scene {
 			? ':w <name> save & restart  |  :wq <name> save & quit'
 			: ':w save & restart  |  :wq save & quit  |  :q! quit';
 
-		this.add.text(panelX + panelW / 2, hintY, hintText,
+		panel.add(this.add.text(panelX + panelW / 2, hintY, hintText,
 			{ fontFamily: '"Press Start 2P", monospace', fontSize: '10px', color: '#3b4252', align: 'center', resolution: 3 }
-		).setOrigin(0.5, 1).setDepth(D + 2).setScrollFactor(0);
+		).setOrigin(0.5, 1).setScrollFactor(0));
 	}
 
-	private async saveScoreAndQuit(customName?: string) {
-		await this.submitScore(customName);
-		this.quitToDashboard();
+	/** `:wq` during play: stop the game first, so the score is final and a failed save can be retried. */
+	private endGameAndSave(name?: string): void {
+		if (this.tutorialSystem) {
+			this.quitToDashboard();
+			return;
+		}
+		this.gameState.isGameOver = true;
+		this.gameOverCommand = name ? `:wq ${name}` : ':wq';
+		this.showGameOver();
+		this.saveScore(true, name);
 	}
 
-	private async saveScoreAndRestart(customName?: string) {
-		await this.submitScore(customName);
-		this.scene.restart();
-	}
-
-	private async submitScore(customName?: string) {
+	private async saveScore(quitAfter: boolean, customName?: string): Promise<void> {
+		this.isSaving = true;
 		this.gameOverCmdLine.setText('writing...').setColor('#ebcb8b');
 		this.gameOverCmdCursor.setVisible(false);
 
-		let finalName = customName || (window as any).googlePlayerName || 'GUEST';
-		finalName = finalName.substring(0, 10).toUpperCase();
-
+		const name = customName || (window as any).googlePlayerName || 'GUEST';
 		try {
-			await fetch(`${import.meta.env.VITE_API_URL}/scores`, {
+			await apiFetch('/scores', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					playerName: finalName,
-					score: this.gameState.kills,
-					time: this.gameState.elapsedSeconds
-				})
+				body: JSON.stringify({ playerName: name.substring(0, 10).toUpperCase(), score: this.gameState.kills })
 			});
 		} catch (e) {
 			console.error('Failed to save score', e);
+			this.isSaving = false;
+			this.updateGameOverCmdLine();
+			this.gameOverStatusText.setText('SAVE FAILED: Enter to retry, Esc to cancel');
+			return;
 		}
+
+		if (quitAfter) this.quitToDashboard();
+		else this.scene.restart();
 	}
 
 	private quitToDashboard() {
@@ -791,9 +847,7 @@ export class Game extends Scene {
 	private updateRegistersUI(): void {
 		const T = THEMES.minimal;
 		const clipboardSystem = this.towerSystem.clipboard;
-		const cam = this.cameras.main;
-		const clipboardPanelWidth = 320;
-		const clipboardX = cam.width - clipboardPanelWidth;
+		const clipboardX = this.cameras.main.width - PANEL_WIDTH;
 
 		for (const entry of this.clipboardEntries) entry.destroy();
 		this.clipboardEntries = [];
@@ -849,22 +903,24 @@ export class Game extends Scene {
 		if (!unnamed && named.size === 0) {
 			const noEntries = this.add.text(clipboardX + 16, y,
 				'No registers unlocked!\nDefeat enemies to copy.',
-				{ fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#8b949e', wordWrap: { width: clipboardPanelWidth - 32, useAdvancedWrap: true }, resolution: 3 }
+				{ fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#8b949e', wordWrap: { width: PANEL_WIDTH - 32, useAdvancedWrap: true }, resolution: 3 }
 			);
 			noEntries.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
 			this.clipboardEntries.push(noEntries);
 			y += 35;
 		}
 
-		// COMMANDS section — built only once
-		if (!this.commandsBuilt) {
-			this.commandsBuilt = true;
-			let cy = Math.max(y + 12, 220);
+		// COMMANDS section — built only once, then kept below the registers
+		let cy = Math.max(y + 12, 220);
+		if (this.commandEntries.length > 0) {
+			const dy = cy - this.commandEntries[0].y;
+			for (const entry of this.commandEntries) entry.y += dy;
+		} else {
 			const cmdTitle = this.add.text(clipboardX + 16, cy, 'COMMANDS', {
 				fontFamily: '"Press Start 2P", monospace', fontSize: '11px', color: '#ffffff', resolution: 3
 			});
 			cmdTitle.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-			this.staticCommandEntries.push(cmdTitle);
+			this.commandEntries.push(cmdTitle);
 			cy += 20;
 
 			const COMMAND_GROUPS = [
@@ -912,7 +968,7 @@ export class Game extends Scene {
 					fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#8b949e', resolution: 3
 				});
 				groupHead.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-				this.staticCommandEntries.push(groupHead);
+				this.commandEntries.push(groupHead);
 				cy += 13;
 
 				for (const cmd of group.cmds) {
@@ -924,10 +980,11 @@ export class Game extends Scene {
 					});
 					kText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
 					dText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-					this.staticCommandEntries.push(kText, dText);
+					this.commandEntries.push(kText, dText);
 					cy += 13;
 				}
 			}
+			this.stickRight.push(...this.commandEntries);
 		}
 	}
 }

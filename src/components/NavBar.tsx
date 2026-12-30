@@ -1,11 +1,9 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
 
 export function NavBar({ activePage }: { activePage?: 'dashboard' | 'leaderboard' }) {
     const navigate = useNavigate();
     const { logout } = useAuth();
-    const { theme } = useTheme();
 
     const handleLogout = () => {
         logout();

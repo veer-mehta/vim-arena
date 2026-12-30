@@ -35,7 +35,16 @@ export class EnemySystem {
         this.spawnTimer -= delta;
         if (this.spawnEnabled && this.spawnTimer <= 0 && this.enemies.length < 35) {
             this.spawnTimer = Math.max(400, 3000 / diff);
-            this.spawnEnemy(scrollX, scrollY, vpW, vpH, diff);
+
+            // Attack a tower outside the view where it stands, or scrolling away would keep it safe
+            const towers = this.getTowers();
+            const target = towers[Math.floor(Math.random() * towers.length)];
+            const isInView = !target || (
+                target.worldX >= scrollX && target.worldX <= scrollX + vpW &&
+                target.worldY >= scrollY && target.worldY <= scrollY + vpH
+            );
+            if (isInView) this.spawnEnemy(scrollX, scrollY, vpW, vpH, diff);
+            else this.spawnEnemy(target.worldX - vpW / 2, target.worldY - vpH / 2, vpW, vpH, diff);
         }
 
         for (const e of this.enemies) e.update(delta);
@@ -49,21 +58,8 @@ export class EnemySystem {
             }
         }
 
-        const minX = scrollX - 400;
-        const maxX = scrollX + vpW + 400;
-        const minY = scrollY - 400;
-        const maxY = scrollY + vpH + 400;
-
-        // Sweep dead / exited / out-of-bounds enemies
         for (let i = this.enemies.length - 1; i >= 0; i--) {
-            const e = this.enemies[i];
-            if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) {
-                e.hasExited = true;
-            }
-            if (e.isDead || e.hasExited) {
-                e.destroy();
-                this.enemies.splice(i, 1);
-            }
+            if (this.enemies[i].isDead) this.enemies.splice(i, 1);
         }
     }
 

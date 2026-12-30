@@ -39,7 +39,7 @@ export class CombatSystem {
         // Character-collision: enemies chip away at buffer text and take minor damage
         if (vim?.lines) {
             for (const e of enemies) {
-                if (e.isDead || e.hasExited) continue;
+                if (e.isDead) continue;
                 const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
                 const row = Math.floor(e.y / ts.fontHeight);
                 if (row >= 0 && row < vim.lines.length) {
@@ -59,14 +59,9 @@ export class CombatSystem {
                         if (this.towerSystem.isPartOfTower(c, r)) continue;
                         if (vim.isBackground(r, c)) continue;
 
-                        const wasAlive = !e.isDead;
-                        e.takeDamage(1);
                         vim.lines[r] = curLine.substring(0, c) + ' ' + curLine.substring(c + 1);
                         vim.onRenderRow?.(r);
-                        if (wasAlive && e.isDead) {
-                            this.gameState.addKill();
-                            this.towerSystem.clipboard.onEnemyKilled();
-                        }
+                        if (e.takeDamage(1)) this.gameState.addKill();
                         hit = true;
                         break;
                     }
@@ -84,10 +79,9 @@ export class CombatSystem {
             if (tower.type.isAoe) {
                 let fired = false;
                 for (const e of enemies) {
-                    if (e.isDead || e.hasExited) continue;
+                    if (e.isDead) continue;
                     if (Math.hypot(e.x - tower.worldX, e.y - tower.worldY) <= tower.type.range) {
-                        e.takeDamage(tower.type.damage);
-                        if (e.isDead) { this.gameState.addKill(); this.towerSystem.clipboard.onEnemyKilled(); }
+                        if (e.takeDamage(tower.type.damage)) this.gameState.addKill();
                         fired = true;
                     }
                 }
@@ -103,7 +97,7 @@ export class CombatSystem {
             let nearest: Enemy | null = null;
             let nearestDist = Infinity;
             for (const e of enemies) {
-                if (e.isDead || e.hasExited) continue;
+                if (e.isDead) continue;
                 const d = Math.hypot(e.x - tower.worldX, e.y - tower.worldY);
                 if (d <= tower.type.range && d < nearestDist) { nearestDist = d; nearest = e; }
             }
@@ -118,10 +112,6 @@ export class CombatSystem {
                     px += (dx / distToTarget) * nearest.speed * t;
                     py += (dy / distToTarget) * nearest.speed * t;
                 }
-                const onKilled = () => {
-                    this.gameState.addKill();
-                    this.towerSystem.clipboard.onEnemyKilled();
-                };
                 this.projectiles.push(new Projectile(
                     this.scene, 
                     tower.worldX, 
@@ -131,7 +121,7 @@ export class CombatSystem {
                     tower.type.projectileSpeed, 
                     tower.type.damage, 
                     tower.type.range,
-                    onKilled,
+                    () => this.gameState.addKill(),
                     tower.type.explosionRadius
                 ));
             }
@@ -145,7 +135,7 @@ export class CombatSystem {
 
         // Collision: enemies attack the nearest tower they touch and are destroyed
         for (const e of enemies) {
-            if (e.isDead || e.hasExited) continue;
+            if (e.isDead) continue;
             for (const tower of towers) {
                 if (tower.isDead) continue;
                 if (Math.hypot(e.x - tower.worldX, e.y - tower.worldY) <= MELEE_RANGE) {
@@ -153,12 +143,7 @@ export class CombatSystem {
                     this.towerSystem.towerTakeDamage(tower, e.attackDamage);
                     
                     // Kill the enemy on impact
-                    const wasAlive = !e.isDead;
-                    e.takeDamage(e.hp + 1); // Ensure it dies
-                    if (wasAlive && e.isDead) {
-                        this.gameState.addKill();
-                        this.towerSystem.clipboard.onEnemyKilled();
-                    }
+                    if (e.takeDamage(e.hp + 1)) this.gameState.addKill(); // Ensure it dies
                     
                     // Break so this enemy doesn't hit multiple towers in one frame
                     break;
@@ -182,17 +167,12 @@ export class CombatSystem {
         this.scene.tweens.add({ targets: fx, alpha: 0, duration: 400, onComplete: () => fx.destroy() });
 
         for (const e of this.currentEnemies) {
-            if (e.isDead || e.hasExited) continue;
+            if (e.isDead) continue;
             const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
             const row = Math.floor(e.y / ts.fontHeight);
 
             if (row >= start.row && row <= end.row && col >= start.col && col <= end.col) {
-                const wasAlive = !e.isDead;
-                e.takeDamage(10); // Massive damage for tactical deletions
-                if (wasAlive && e.isDead) {
-                    this.gameState.addKill();
-                    this.towerSystem.clipboard.onEnemyKilled();
-                }
+                if (e.takeDamage(10)) this.gameState.addKill(); // Massive damage for tactical deletions
             }
         }
     }
@@ -212,7 +192,7 @@ export class CombatSystem {
         this.scene.tweens.add({ targets: line, alpha: 0, duration: 300, onComplete: () => line.destroy() });
 
         for (const e of this.currentEnemies) {
-            if (e.isDead || e.hasExited) continue;
+            if (e.isDead) continue;
             const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
             const row = Math.floor(e.y / ts.fontHeight);
 
@@ -221,7 +201,7 @@ export class CombatSystem {
                 const minC = Math.min(from.col, to.col);
                 const maxC = Math.max(from.col, to.col);
                 if (col >= minC && col <= maxC) {
-                    e.takeDamage(1); // Dash damage
+                    if (e.takeDamage(1)) this.gameState.addKill(); // Dash damage
                 }
             }
         }
@@ -234,7 +214,7 @@ export class CombatSystem {
 
         // "Search & Teleport": Jump to the first matching enemy
         for (const e of this.currentEnemies) {
-            if (e.isDead || e.hasExited || !e.label) continue;
+            if (e.isDead || !e.label) continue;
             if (e.label.includes(query)) {
                 // Calculate grid position
                 const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
@@ -251,12 +231,7 @@ export class CombatSystem {
                 vim.triggerCursorMoved();
 
                 // Deal damage
-                const wasAlive = !e.isDead;
-                e.takeDamage(10); 
-                if (wasAlive && e.isDead) {
-                    this.gameState.addKill();
-                    this.towerSystem.clipboard.onEnemyKilled();
-                }
+                if (e.takeDamage(10)) this.gameState.addKill(); 
 
                 this.scene.cameras.main.shake(100, 0.005);
                 break; // Only jump to the first one found

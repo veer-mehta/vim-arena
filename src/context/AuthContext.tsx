@@ -1,14 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-
-interface User {
-    name: string;
-    email: string;
-    picture: string;
-}
+import { apiFetch, loadUser, saveUser, User } from '../api';
 
 interface AuthContextType {
     user: User | null;
-    login: (credential: string) => void;
+    /** Exchanges a Google credential for a login on the score server; rejects if that fails. */
+    login: (credential: string) => Promise<void>;
     logout: () => void;
     loginAsGuest: () => void;
     isLoading: boolean;
@@ -16,67 +12,33 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-function parseJwt(token: string): any {
-    const base64Url = token.split('.')[1];
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-    const jsonPayload = decodeURIComponent(
-        window.atob(base64).split('').map(c =>
-            '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)
-        ).join('')
-    );
-    return JSON.parse(jsonPayload);
-}
-
-const STORAGE_KEY = 'vim_arena_user';
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [isLoading, setIsLoading] = useState(true);
 
-    // On mount, check localStorage for saved session
+    const changeUser = useCallback((next: User | null) => {
+        saveUser(next);
+        setUser(next);
+        // The Phaser scene reads the name from here; guests have none
+        (window as any).googlePlayerName = next?.token ? next.name.substring(0, 10).toUpperCase() : undefined;
+    }, []);
+
     useEffect(() => {
-        try {
-            const saved = localStorage.getItem(STORAGE_KEY);
-            if (saved) {
-                const parsed = JSON.parse(saved) as User;
-                setUser(parsed);
-                // Also set the global for Phaser
-                (window as any).googlePlayerName = parsed.name.substring(0, 10).toUpperCase();
-            }
-        } catch {
-            localStorage.removeItem(STORAGE_KEY);
-        }
+        changeUser(loadUser());
         setIsLoading(false);
-    }, []);
+    }, [changeUser]);
 
-    const login = useCallback((credential: string) => {
-        const payload = parseJwt(credential);
-        const u: User = {
-            name: payload.given_name || payload.name || 'Player',
-            email: payload.email || '',
-            picture: payload.picture || '',
-        };
-        setUser(u);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
-        (window as any).googlePlayerName = u.name.substring(0, 10).toUpperCase();
-    }, []);
+    const login = useCallback(async (credential: string) => {
+        const res = await apiFetch('/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credential }),
+        });
+        changeUser(await res.json());
+    }, [changeUser]);
 
-    const loginAsGuest = useCallback(() => {
-        const u: User = {
-            name: 'Guest',
-            email: '',
-            picture: '',
-        };
-        setUser(u);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
-        (window as any).googlePlayerName = undefined;
-    }, []);
-
-    const logout = useCallback(() => {
-        setUser(null);
-        localStorage.removeItem(STORAGE_KEY);
-        (window as any).googlePlayerName = undefined;
-    }, []);
+    const loginAsGuest = useCallback(() => changeUser({ name: 'Guest' }), [changeUser]);
+    const logout = useCallback(() => changeUser(null), [changeUser]);
 
     return (
         <AuthContext.Provider value={{ user, login, logout, loginAsGuest, isLoading }}>

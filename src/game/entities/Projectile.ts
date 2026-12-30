@@ -1,6 +1,8 @@
 import { Scene, GameObjects } from 'phaser';
 import { Enemy } from './Enemy';
 
+const HIT_RADIUS = 12;
+
 export class Projectile {
     public x: number;
     public y: number;
@@ -48,26 +50,33 @@ export class Projectile {
     update(delta: number, enemies: Enemy[]): void {
         if (this.isDead) return;
         const dt = delta / 1000;
-        this.x += this.vx * dt;
-        this.y += this.vy * dt;
-        this.traveled += Math.hypot(this.vx, this.vy) * dt;
-        this.visual.setPosition(this.x, this.y);
+        const dx = this.vx * dt;
+        const dy = this.vy * dt;
+        const step = Math.hypot(dx, dy);
 
-        if (this.traveled >= this.maxRange) {
-            this.explode(enemies);
-            return;
-        }
-
+        // Check the whole path of this frame, not only its end: at low frame rates
+        // one step is longer than an enemy is wide.
+        let hit: Enemy | null = null;
+        let hitAt = 1;
         for (const e of enemies) {
-            if (e.isDead || e.hasExited) continue;
-            if (Math.hypot(e.x - this.x, e.y - this.y) < 12) {
-                this.explode(enemies);
-                return;
+            if (e.isDead) continue;
+            const along = step > 0 ? ((e.x - this.x) * dx + (e.y - this.y) * dy) / (step * step) : 0;
+            const t = Math.min(1, Math.max(0, along));
+            if (Math.hypot(e.x - (this.x + dx * t), e.y - (this.y + dy * t)) < HIT_RADIUS && (!hit || t < hitAt)) {
+                hit = e;
+                hitAt = t;
             }
         }
+
+        this.x += dx * hitAt;
+        this.y += dy * hitAt;
+        this.traveled += step * hitAt;
+        this.visual.setPosition(this.x, this.y);
+
+        if (hit || this.traveled >= this.maxRange) this.explode(hit, enemies);
     }
 
-    private explode(enemies: Enemy[]): void {
+    private explode(hit: Enemy | null, enemies: Enemy[]): void {
         this.isDead = true;
         this.visual.destroy();
 
@@ -82,27 +91,13 @@ export class Projectile {
             });
 
             for (const e of enemies) {
-                if (e.isDead || e.hasExited) continue;
-                if (Math.hypot(e.x - this.x, e.y - this.y) <= this.explosionRadius) {
-                    const wasAlive = !e.isDead;
-                    e.takeDamage(this.damage);
-                    if (wasAlive && e.isDead) {
-                        this.onEnemyKilled();
-                    }
+                if (e.isDead) continue;
+                if (Math.hypot(e.x - this.x, e.y - this.y) <= this.explosionRadius && e.takeDamage(this.damage)) {
+                    this.onEnemyKilled();
                 }
             }
-        } else {
-            for (const e of enemies) {
-                if (e.isDead || e.hasExited) continue;
-                if (Math.hypot(e.x - this.x, e.y - this.y) < 12) {
-                    const wasAlive = !e.isDead;
-                    e.takeDamage(this.damage);
-                    if (wasAlive && e.isDead) {
-                        this.onEnemyKilled();
-                    }
-                    break;
-                }
-            }
+        } else if (hit?.takeDamage(this.damage)) {
+            this.onEnemyKilled();
         }
     }
 

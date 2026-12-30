@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { useEffect, ReactNode } from 'react';
 
 export type ThemeName = 'minimal';
 
@@ -76,18 +76,6 @@ export const THEMES: Record<ThemeName, Theme> = {
     }
 };
 
-interface ThemeContextValue {
-    theme: Theme;
-    themeName: ThemeName;
-    setTheme: (name: ThemeName) => void;
-}
-
-const ThemeContext = createContext<ThemeContextValue>({
-    theme: THEMES.minimal,
-    themeName: 'minimal',
-    setTheme: () => {},
-});
-
 function applyThemeToDom(theme: Theme) {
     const root = document.documentElement;
     root.style.setProperty('--bg',          theme.bg);
@@ -107,24 +95,6 @@ function applyThemeToDom(theme: Theme) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-    const [themeName] = useState<ThemeName>('minimal');
-    const theme = THEMES[themeName];
-
-    useEffect(() => {
-        applyThemeToDom(theme);
-    }, [theme]);
-
-    const setTheme = (_name: ThemeName) => {
-        // No-op in single theme mode
-    };
-
-    return (
-        <ThemeContext.Provider value={{ theme, themeName, setTheme }}>
-            {children}
-        </ThemeContext.Provider>
-    );
-}
-
-export function useTheme() {
-    return useContext(ThemeContext);
+    useEffect(() => applyThemeToDom(THEMES.minimal), []);
+    return <>{children}</>;
 }

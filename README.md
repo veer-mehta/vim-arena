@@ -16,9 +16,10 @@ Vim Arena is tower defense game, where you navigate, build, and defend using Vim
 | `0 $` | Jump to beginning or end of line |
 | `v` | Enter Visual Mode to select patterns |
 | `y` / `yy` | Yank (copy) current selection or line |
-| `p` | Paste from clipboard slot (1-9) |
+| `p` / `"sp` | Paste the last copy / from a register (`"sp` `"rp` `"pp` `"bp` build towers) |
 | `x` / `dd` | Delete current cell or line |
 | `i` / `a` | Enter Insert Mode |
+| `:wq` / `:q!` | Save the score and quit / quit without saving |
 
 ### INSERT MODE
 | KEY | ACTION |
@@ -53,6 +54,13 @@ Set up `.env` in root:
 VITE_GOOGLE_CLIENT_ID=your_id
 VITE_API_URL=http://localhost:3000
 ```
+and `.env` in `server/` (on a host, set these as environment variables; never commit them):
+```env
+MONGODB_URI=your_mongodb_uri
+GOOGLE_CLIENT_ID=your_id
+# Proxies in front of the server, used for the request limit. Default 1; use 0 when there is none.
+TRUST_PROXY=0
+```
 
 ### 2. DEPLOY_SERVER
 ```bash
@@ -64,3 +72,7 @@ cd server && npm install && npm start
 npm install && npm run dev
 ```
 
+### 4. TEST
+```bash
+npm test && npm test --prefix server
+```

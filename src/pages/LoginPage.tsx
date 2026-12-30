@@ -85,8 +85,14 @@ export default function LoginPage() {
 
             (window as any).google.accounts.id.initialize({
                 client_id: CLIENT_ID,
-                callback: (response: any) => {
-                    login(response.credential);
+                callback: async (response: any) => {
+                    setNavHint('SIGNING IN...');
+                    try {
+                        await login(response.credential);
+                    } catch (e) {
+                        console.error('Sign-in failed', e);
+                        setNavHint('SIGN-IN FAILED, TRY AGAIN');
+                    }
                 },
             });
 

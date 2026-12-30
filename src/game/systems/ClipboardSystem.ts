@@ -1,5 +1,7 @@
-import { TowerType, TOWER_TYPES } from '../entities/TowerTypes';
+import { TowerType, TOWER_TYPES, getBaseCost } from '../entities/TowerTypes';
 import { GameState } from '../GameState';
+
+const COPY_COST = 5;
 
 export interface ClipboardEntry {
 	towerType: TowerType;
@@ -21,12 +23,10 @@ export class ClipboardSystem {
 		for (const [id, reg] of defaultTowers) {
 			const t = TOWER_TYPES[id];
 			if (t) {
-				const width = Math.max(...t.pattern.map(l => l.length));
-				const height = t.pattern.length;
 				const entry = {
 					towerType: t,
 					pattern: [...t.pattern],
-					baseEnergyCost: width * height
+					baseEnergyCost: getBaseCost(t.pattern)
 				};
 				this.namedRegisters.set(reg, entry);
 			}
@@ -49,27 +49,35 @@ export class ClipboardSystem {
 		if (top > bottom) return [];
 
 		const rows = p.slice(top, bottom + 1);
-		// Find min leading spaces
+		// Find min leading spaces and max end across all non-empty rows
 		let minLeading = Infinity;
+		let maxEnd = 0;
 		for (const row of rows) {
-			const trimmed = row.trimStart();
-			if (trimmed.length > 0) {
-				minLeading = Math.min(minLeading, row.length - trimmed.length);
+			const trimmedStart = row.trimStart();
+			if (trimmedStart.length > 0) {
+				minLeading = Math.min(minLeading, row.length - trimmedStart.length);
+			}
+			const trimmedEnd = row.trimEnd();
+			if (trimmedEnd.length > 0) {
+				maxEnd = Math.max(maxEnd, trimmedEnd.length);
 			}
 		}
 
-		return rows.map(row => row.slice(minLeading).trimEnd());
+		if (minLeading === Infinity) minLeading = 0;
+		if (maxEnd <= minLeading) maxEnd = minLeading + 1;
+
+		const targetWidth = maxEnd - minLeading;
+		return rows.map(row => {
+			const slice = row.slice(minLeading, maxEnd);
+			return slice.padEnd(targetWidth, ' ');
+		});
 	}
 
-	yankPattern(pattern: string[], register: string): boolean {
-		if (!this.gameState.tryConsumeEnergy(5)) return false;
-
-		const width = Math.max(...pattern.map(l => l.length));
-		const height = pattern.length;
-		const areaSize = width * height;
-
+	/** Stores a pattern for pasting. Copying costs energy; text the player cut out is already theirs. */
+	yankPattern(pattern: string[], register: string, isCut: boolean): boolean {
 		const croppedYank = this.cropPattern(pattern);
 		if (croppedYank.length === 0) return false;
+		if (!isCut && !this.gameState.tryConsumeEnergy(COPY_COST)) return false;
 
 		const known = Object.values(TOWER_TYPES).find(t => {
 			const croppedT = this.cropPattern(t.pattern);
@@ -78,7 +86,6 @@ export class ClipboardSystem {
 		});
 
 		const towerType: TowerType = known ?? {
-			char: 'W',
 			name: 'Custom Structure',
 			maxHp: 1,
 			damage: 0,
@@ -86,13 +93,10 @@ export class ClipboardSystem {
 			fireRate: 0,
 			projectileSpeed: 0,
 			color: 0x888888,
-			scoreValue: 0,
 			pattern: croppedYank,
 		};
 
-		const cWidth = Math.max(...croppedYank.map(l => l.length));
-		const cHeight = croppedYank.length;
-		const entry = { towerType, pattern: croppedYank, baseEnergyCost: cWidth * cHeight };
+		const entry = { towerType, pattern: croppedYank, baseEnergyCost: getBaseCost(croppedYank) };
 		this.unnamedRegister = entry;
 		if (register !== '"') {
 			this.namedRegisters.set(register, entry);
@@ -115,6 +119,4 @@ export class ClipboardSystem {
 	getUnnamed(): ClipboardEntry | null {
 		return this.unnamedRegister;
 	}
-
-	onEnemyKilled(): void { }
 }
