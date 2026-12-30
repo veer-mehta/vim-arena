@@ -1,6 +1,6 @@
 # Vim Arena
 
-Vim Arena is tower defense game, where you navigate, build, and defend using Vim Motions and modes.
+Vim Arena is a tower defense game where you navigate, build, and defend using Vim Motions and modes.
 
 [Live Game](https://vim-arena-five.vercel.app/)
 
@@ -54,7 +54,7 @@ src/
 │   ├── systems/     # Combat, AI, Economy, Walls
 │   ├── vim/         # Bespoke Vim Command Parser
 ├── pages/           # Minimalist UI (Dashboard, Leaderboard)
-├── context/         # Shared State Architecture
+├── context/         # Sign-in State
 └── main.tsx         # System Entry
 ```
 
@@ -68,11 +68,10 @@ Set up `.env` in root:
 VITE_GOOGLE_CLIENT_ID=your_id
 VITE_API_URL=http://localhost:3000
 ```
-and `.env` in `server/` (on a host, set these as environment variables; never commit them):
+and in `server/`:
 ```env
 MONGODB_URI=your_mongodb_uri
 GOOGLE_CLIENT_ID=your_id
-# Proxies in front of the server, used for the request limit. Default 1; use 0 when there is none.
 TRUST_PROXY=0
 ```
 

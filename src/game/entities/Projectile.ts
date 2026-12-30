@@ -54,8 +54,6 @@ export class Projectile {
         const dy = this.vy * dt;
         const step = Math.hypot(dx, dy);
 
-        // Check the whole path of this frame, not only its end: at low frame rates
-        // one step is longer than an enemy is wide.
         let hit: Enemy | null = null;
         let hitAt = 1;
         for (const e of enemies) {

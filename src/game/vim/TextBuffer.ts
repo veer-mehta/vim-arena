@@ -1,6 +1,5 @@
 import { TextRange, CharKind, ViewportInfo } from './types';
 
-// Wider than any column the player can reach, so two cells never share a key
 const ROW_STRIDE = 1_000_000;
 
 export function cellKey(row: number, col: number): number {
@@ -90,7 +89,6 @@ export class TextBuffer {
 		return deleted;
 	}
 
-	/** The cells a range covers, one span per row; `to` is exclusive. A viewport limits linewise ranges. */
 	private getSpans(range: TextRange, viewport?: ViewportInfo): Array<{ row: number; from: number; to: number }> {
 		const { start, end, isLinewise } = range;
 		const spans: Array<{ row: number; from: number; to: number }> = [];

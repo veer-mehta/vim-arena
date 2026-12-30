@@ -7,8 +7,8 @@ const BREAK_MS = 5_000;
 const FIRST_BREAK_MS = 2_000;
 const BOSS_EVERY = 5;
 const BOSS_WORDS = ['segfault', 'deadlock', 'overflow', 'memoryleak', 'nullpointer', 'infiniteloop'];
-export const WAVE_ENERGY = 10;
-export const BOSS_WAVE_ENERGY = 30;
+const WAVE_ENERGY = 10;
+const BOSS_WAVE_ENERGY = 30;
 
 export class EnemySystem {
     private readonly scene: Scene;
@@ -18,7 +18,6 @@ export class EnemySystem {
     private readonly fontHeight: number;
 
     public spawnEnabled: boolean = true;
-    /** `boss` is its word, or null in a wave without one. */
     public onWaveStart?: (wave: number, boss: string | null) => void;
     public onWaveCleared?: (wave: number, energy: number) => void;
     private enemies: Enemy[] = [];
@@ -26,7 +25,6 @@ export class EnemySystem {
     private leftToSpawn: number = 0;
     private nextBoss: string | null = null;
     private breakLeft: number = FIRST_BREAK_MS;
-    /** Between two waves, and before the first. */
     public isBreak: boolean = true;
     private getTowers: () => Tower[] = () => [];
 
@@ -44,7 +42,6 @@ export class EnemySystem {
 
     get activeEnemies(): Enemy[] { return this.enemies; }
 
-    /** How many enemies this wave has; before the first wave, that of the first. */
     get waveSize(): number { return 5 + Math.max(1, this.gameState.wave) * 3; }
 
     update(delta: number, scrollX: number, scrollY: number, vpW: number, vpH: number): void {
@@ -52,7 +49,6 @@ export class EnemySystem {
 
         for (const e of this.enemies) e.update(delta);
 
-        // Point each enemy toward the nearest non-wall combat tower
         const towers = this.getTowers();
         if (towers.length > 0) {
             for (const e of this.enemies) {
@@ -83,7 +79,6 @@ export class EnemySystem {
         this.spawnTimer = Math.max(400, 2000 / diff);
         this.leftToSpawn -= 1;
 
-        // Attack a tower outside the view where it stands, or scrolling away would keep it safe
         const towers = this.getTowers();
         const target = towers[Math.floor(Math.random() * towers.length)];
         const isInView = !target || (
@@ -134,10 +129,10 @@ export class EnemySystem {
 
         let x = 0, y = 0;
         switch (Math.floor(Math.random() * 4)) {
-            case 0: x = scrollX + this.gutterWidth - margin; y = rndRowY(); break; // left
-            case 1: x = scrollX + vpW + margin;               y = rndRowY(); break; // right
-            case 2: x = rndColX(); y = scrollY - margin;                     break; // top
-            case 3: x = rndColX(); y = scrollY + vpH + margin;               break; // bottom
+            case 0: x = scrollX + this.gutterWidth - margin; y = rndRowY(); break;
+            case 1: x = scrollX + vpW + margin;               y = rndRowY(); break;
+            case 2: x = rndColX(); y = scrollY - margin;                     break;
+            case 3: x = rndColX(); y = scrollY + vpH + margin;               break;
         }
 
         const baseSpeed = 90 * Math.sqrt(diff);

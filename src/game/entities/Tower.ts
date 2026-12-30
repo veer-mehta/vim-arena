@@ -2,10 +2,6 @@ import { Scene, GameObjects } from 'phaser';
 import { addGridText } from '../text';
 import { TowerType } from './TowerTypes';
 
-/**
- * Interpolate between two hex colours (as "#rrggbb" strings).
- * t = 0 → a,  t = 1 → b
- */
 function lerpColor(a: string, b: string, t: number): string {
     const parse = (s: string) => [
         parseInt(s.slice(1, 3), 16),
@@ -20,10 +16,6 @@ function lerpColor(a: string, b: string, t: number): string {
     return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bb2.toString(16).padStart(2, '0')}`;
 }
 
-/**
- * Full HP  → #ffffff  (bright)
- * 0% HP    → #404040  (same as background textMuted — blends into bg text)
- */
 function hpColor(ratio: number): string {
     return lerpColor('#404040', '#ffffff', Math.max(0, ratio));
 }
@@ -38,7 +30,6 @@ export class Tower {
     public fireCooldown: number = 0;
     public isDead: boolean = false;
 
-    // Visual overlay — one text object per pattern row
     private overlayLines: GameObjects.Text[] = [];
 
     constructor(
@@ -46,7 +37,6 @@ export class Tower {
         col: number, row: number,
         worldX: number, worldY: number,
         type: TowerType,
-        charW: number, charH: number,
         gutterWidth: number,
         fontWidth: number,
         fontHeight: number,
@@ -60,7 +50,6 @@ export class Tower {
         this.type = type;
         this.currentHp = type.maxHp;
 
-        // Build one Phaser Text per line of the pattern
         for (let i = 0; i < type.pattern.length; i++) {
             const x = Math.floor(gutterWidth + startCol * fontWidth);
             const y = Math.floor((startRow + i) * fontHeight);
@@ -68,7 +57,6 @@ export class Tower {
         }
     }
 
-    /** Call after any HP change to recolour the overlay. */
     refreshOverlay(): void {
         const ratio = this.currentHp / this.type.maxHp;
         const color = hpColor(ratio);
@@ -81,7 +69,6 @@ export class Tower {
         this.currentHp = Math.max(0, this.currentHp - amount);
         if (this.currentHp <= 0) {
             this.isDead = true;
-            // Transition overlay to dead colour then destroy after a short delay
             for (const line of this.overlayLines) {
                 line.setColor('#404040');
             }

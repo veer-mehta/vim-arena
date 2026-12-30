@@ -13,7 +13,6 @@ import { TowerSystem } from './TowerSystem';
 const CELL = 20;
 const GUTTER = 80;
 
-/** Stands in for Phaser drawing; the game rules under test never read from it. */
 function fakeScene(): Scene {
 	const shape = () => {
 		const s: Record<string, unknown> = { x: 0, y: 0, destroy() {} };
@@ -105,7 +104,7 @@ test.each([
 	w.vim.lines[4] = 'x'.repeat(60);
 	w.vim.lines[5] = w.vim.lines[5].padEnd(60, 'x');
 	w.vim.cursorRow = 5;
-	w.vim.cursorCol = 31; // the first column with something in it
+	w.vim.cursorCol = 31;
 	w.press(...select);
 	w.vim.cursorRow = 40;
 	w.vim.cursorCol = 10;
@@ -139,7 +138,7 @@ describe('overlapping towers', () => {
 test('killing an enemy by moving through it counts as a kill', () => {
 	const w = world(50);
 	w.vim.lines[0] = 'aaaaaaaaaaaa bbb';
-	for (let col = 0; col < 16; col++) w.vim.buffer.setBackground(0, col, true); // background text does not hurt enemies
+	for (let col = 0; col < 16; col++) w.vim.buffer.setBackground(0, col, true);
 	const enemy = w.enemyAt(5, 0);
 	w.combat.update(0, [enemy]);
 	w.press('w');
@@ -181,7 +180,7 @@ test.each([0, 2_000, 100_000])('towers are attacked even when the view is %i px 
 });
 
 describe('background text', () => {
-	const longestWord = 9; // "interface"
+	const longestWord = 9;
 
 	test('keeps appearing while the view moves right one column at a time', () => {
 		const vim = new VimEngine();
@@ -206,7 +205,7 @@ test('an enemy hit again while flashing becomes fully visible afterwards', () =>
 	const enemy = w.enemyAt(5, 5, 9);
 	enemy.takeDamage(1);
 	const body = (enemy as unknown as { body: { alpha: number } }).body;
-	body.alpha = 0.4; // halfway through the first flash
+	body.alpha = 0.4;
 	enemy.takeDamage(1);
 	expect(body.alpha).toBe(1);
 });
@@ -238,7 +237,7 @@ test('a destroyed tower does not damage the cells of an overlapping one', () => 
 	w.vim.cursorRow = 40;
 	w.vim.cursorCol = 10;
 	w.press('"', 'p', 'P');
-	w.press('j', 'j', 'j', 'j', '"', 'p', 'P'); // the lowest star of one is the highest of the other
+	w.press('j', 'j', 'j', 'j', '"', 'p', 'P');
 	const [first, second] = [towerAt(w.towers.activeTowers, 10, 40)!, towerAt(w.towers.activeTowers, 10, 44)!];
 	w.towers.towerTakeDamage(first, 99);
 	second.type.pattern.forEach((line, r) => [...line].forEach((char, c) => {

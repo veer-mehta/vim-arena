@@ -2,23 +2,22 @@ export interface TowerType {
 	readonly name: string;
 	readonly maxHp: number;
 	readonly damage: number;
-	readonly range: number;           // pixels
-	readonly fireRate: number;        // shots per second
-	readonly projectileSpeed: number; // px per second
-	readonly color: number;           // hex tint for HP bar
-	readonly pattern: string[];       // multi-character pattern
-	readonly isAoe?: boolean;         // true if attacks deal AoE damage
-	readonly explosionRadius?: number; // optional explosion radius for bomb projectile
+	readonly range: number;
+	readonly fireRate: number;
+	readonly projectileSpeed: number;
+	readonly color: number;
+	readonly pattern: string[];
+	readonly isAoe?: boolean;
+	readonly explosionRadius?: number;
 }
 
-// Tower patterns based on the provided image
 export const TOWER_TYPES: Record<string, TowerType> = {
 	'sniper': {
 		name: 'Sniper Tower',
 		maxHp: 3,
 		damage: 1,
 		range: 400,
-		fireRate: 1.0,        // faster
+		fireRate: 1.0,
 		projectileSpeed: 1000,
 		color: 0xffffff,
 		pattern: [
@@ -32,9 +31,9 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		maxHp: 3,
 		damage: 1,
 		range: 120,
-		fireRate: 4.0,        // machine gun
+		fireRate: 4.0,
 		projectileSpeed: 800,
-		color: 0xe6b800,      // Yellow
+		color: 0xe6b800,
 		pattern: [
 			' / \\ ',
 			'  •  ',
@@ -48,7 +47,7 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 		range: 250,
 		fireRate: 2.5,
 		projectileSpeed: 1200,
-		color: 0xb32d2d,      // Dull Red
+		color: 0xb32d2d,
 		isAoe: true,
 		pattern: [
 			'  *  ',
@@ -79,7 +78,6 @@ export function isPatternAt(lines: string[], row: number, col: number, pattern: 
 	return pattern.every((patternLine, r) => (lines[row + r] ?? '').startsWith(patternLine, col));
 }
 
-/** Energy to build a pattern: one per cell of its bounding box. */
 export function getBaseCost(pattern: string[]): number {
 	return Math.max(...pattern.map(line => line.length)) * pattern.length;
 }

@@ -6,7 +6,6 @@ const Score = require('./models/Score');
 const Session = require('./models/Session');
 const { app } = require('./index');
 
-// Only the database driver and Google are faked; routes and validation are real.
 let server, url, saved, sessions;
 
 before(() => new Promise(done => { server = app.listen(0, () => { url = `http://127.0.0.1:${server.address().port}`; done(); }); }));
@@ -22,7 +21,6 @@ beforeEach(() => {
     sessions.find(s => s._id === filter._id && s.expiresAt > filter.expiresAt.$gt) ?? null);
 });
 
-// Each caller gets its own address, so the request limit of one test does not affect the next.
 let ip = 0;
 const call = (path, { method = 'GET', body, token, from = `10.0.0.${++ip}` } = {}) => fetch(url + path, {
   method,

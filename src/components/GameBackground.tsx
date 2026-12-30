@@ -3,11 +3,9 @@ import type { Game, Types } from 'phaser';
 import { loadFonts } from '../game/text';
 
 interface GameBackgroundProps {
-    /** Must stay the same function between renders. */
     loadScene: () => Promise<Types.Scenes.SceneType>;
 }
 
-/** Fills its parent with a running scene. Phaser is large, so the page is shown first and the scene fades in later. */
 export function GameBackground({ loadScene }: GameBackgroundProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const [isReady, setIsReady] = useState(false);

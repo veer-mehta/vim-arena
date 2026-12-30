@@ -47,7 +47,7 @@ function world() {
 describe('waves', () => {
 	test('the next wave comes only after this one is beaten, and beating it gives energy', () => {
 		const w = world();
-		w.enemies.setTowerProvider(() => []); // nobody attacks, so nobody dies
+		w.enemies.setTowerProvider(() => []);
 		w.spawn(60);
 		expect(w.state.wave).toBe(1);
 		const energy = w.state.energy;
@@ -89,7 +89,7 @@ describe('waves', () => {
 
 	test('a boss is hit through any of its letters', () => {
 		const w = world();
-		w.vim.lines[10] = ''; // text would hurt it
+		w.vim.lines[10] = '';
 		const boss = w.enemies.addBoss(GUTTER + 6 * CELL, 10 * CELL + 1, 0, 100, 'segfault');
 		w.combat.update(0, [boss]);
 		w.vim.lines[10] = 'x'.repeat(60);
@@ -116,7 +116,7 @@ describe('waves', () => {
 
 	test('searching a letter finds the enemy with that letter before a boss containing it', () => {
 		const w = world();
-		w.vim.lines[12] = ''; // text would hurt it
+		w.vim.lines[12] = '';
 		const boss = w.enemies.addBoss(GUTTER + 6 * CELL, 200, 0, 100, 'segfault');
 		const enemy = w.enemies.addEnemy(GUTTER + 5 * CELL, 100, 0, 5);
 		enemy.setLabel('g');

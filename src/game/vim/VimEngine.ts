@@ -6,10 +6,8 @@ export type { VimMode, CursorPos, TextRange, ViewportInfo };
 export { TextBuffer } from './TextBuffer';
 export { VimMotions } from './VimMotions';
 
-// shortcut: Vim has no limit, but every row and column reached is filled with text
 const MAX_COUNT = 999;
 
-// The keyboard's own repeat starts late and is slow, so held movement keys are repeated here
 const REPEAT_DELAY_MS = 180;
 const REPEAT_INTERVAL_MS = 25;
 const MOVEMENT_KEYS: Record<string, 'h' | 'j' | 'k' | 'l'> = {
@@ -30,11 +28,9 @@ export class VimEngine {
 	public commandBuffer: string = '';
 	public pendingRegister: string | null = null;
 
-	// Movement keys being held; two at once move diagonally
 	private heldKeys: Set<string> = new Set();
 	private repeatIn: number = 0;
 
-	// Direct references for compatibility
 	public get lines(): string[] {
 		return this.buffer.lines;
 	}
@@ -42,23 +38,19 @@ export class VimEngine {
 		this.buffer.lines = newLines;
 	}
 
-	// External Callbacks & Hooks
 	public getViewport?: () => ViewportInfo;
 	public onUltimate?: () => void;
 	public onRenderRow?: (row: number) => void;
 	public onRenderAll?: () => void;
 	public onCursorMoved?: () => void;
-	/** The command being typed, or the keys waiting for the rest of a command. */
 	public onStatusUpdate?: (status: string) => void;
 	public onPaste?: (row: number, col: number, register: string) => void;
-	/** `isCut` is true when the text was removed from the buffer rather than copied. */
 	public onYank?: (pattern: string[], register: string, isCut: boolean) => void;
 	public onQuit?: () => void;
 	public onSaveQuit?: (name?: string) => void;
 	public onLeaderboard?: () => void;
 	public onUnknownCommand?: (command: string) => void;
 
-	// Combat & Educational hooks
 	public onAction?: (action: 'delete' | 'change' | 'yank', start: CursorPos, end: CursorPos) => void;
 	public onMotion?: (type: string, from: CursorPos, to: CursorPos) => void;
 	public onSearch?: (query: string) => void;
@@ -78,12 +70,10 @@ export class VimEngine {
 	}
 
 	public handleKeyDown(event: KeyboardEvent): void {
-		// AltGr reports Ctrl and Alt together and types a character, so it is not a shortcut
 		if (event.metaKey || (event.ctrlKey && !event.altKey)) {
 			this.releaseKeys();
 			return;
 		}
-		// Shift arrives as a key of its own and must not cancel the d of d$
 		if (MODIFIER_KEYS.includes(event.key)) return;
 
 		const isMovement = event.key in MOVEMENT_KEYS;
@@ -99,7 +89,6 @@ export class VimEngine {
 			return;
 		}
 
-		// Arrow keys work in every mode
 		if (isMovement && event.key.length > 1) {
 			if (event.repeat) return;
 			this.holdKey(event.key);
@@ -116,7 +105,6 @@ export class VimEngine {
 			return;
 		}
 
-		// The l of fl or "l is an argument, not a movement
 		if (isMovement && !this.pendingAction && this.pendingRegister !== '"') {
 			if (event.repeat) return;
 			if (!this.pendingOperator) this.holdKey(event.key);
@@ -125,16 +113,13 @@ export class VimEngine {
 	}
 
 	public handleKeyUp(event: KeyboardEvent): void {
-		// With Shift down, letting go of l is reported as L
 		this.heldKeys.delete(event.key.length === 1 ? event.key.toLowerCase() : event.key);
 	}
 
-	/** Call when the window loses focus: key-up events are not delivered then. */
 	public releaseKeys(): void {
 		this.heldKeys.clear();
 	}
 
-	/** Call every frame: keeps the cursor moving while a movement key is held. */
 	public update(delta: number): void {
 		if (this.heldKeys.size === 0) return;
 		this.repeatIn -= delta;
@@ -158,7 +143,6 @@ export class VimEngine {
 		const to = this.getMoveTarget(from, directions, 1);
 		this.cursorRow = to.row;
 		this.cursorCol = to.col;
-		// Only hjkl hit enemies on the way; arrow keys just move
 		const letter = Array.from(this.heldKeys).find(key => key.length === 1);
 		if (letter) this.onMotion?.(letter, from, to);
 		this.triggerCursorMoved();
@@ -166,9 +150,9 @@ export class VimEngine {
 
 	private getMoveTarget(from: CursorPos, directions: Set<string>, count: number): CursorPos {
 		let pos = { ...from };
-		if (directions.has('h')) pos = VimMotions.moveLeft(this.buffer, pos, count);
-		if (directions.has('l')) pos = VimMotions.moveRight(this.buffer, pos, count);
-		if (directions.has('k')) pos = VimMotions.moveUp(this.buffer, pos, count);
+		if (directions.has('h')) pos = VimMotions.moveLeft(pos, count);
+		if (directions.has('l')) pos = VimMotions.moveRight(pos, count);
+		if (directions.has('k')) pos = VimMotions.moveUp(pos, count);
 		if (directions.has('j')) pos = VimMotions.moveDown(this.buffer, pos, count);
 		return pos;
 	}
@@ -208,7 +192,6 @@ export class VimEngine {
 
 			this.commandBuffer = '';
 			this.setMode('NORMAL');
-			// Last, so a message about it is not replaced by the new status
 			if (isUnknown) this.onUnknownCommand?.(cmd);
 		} else if (event.key === 'Backspace') {
 			this.commandBuffer = this.commandBuffer.slice(0, -1);
@@ -226,7 +209,6 @@ export class VimEngine {
 	private handleNormalOrVisualMode(event: KeyboardEvent): void {
 		const key = event.key;
 
-		// 1. Register selection ("a, "s, "r, "p, "b, etc.)
 		if (this.pendingRegister === '"') {
 			if (/^[a-zA-Z0-9]$/.test(key)) {
 				this.pendingRegister = key.toLowerCase();
@@ -243,7 +225,6 @@ export class VimEngine {
 			return;
 		}
 
-		// 2. Pending Single-Char Actions (r, f, F, t, T, g)
 		if (this.pendingAction === 'r') {
 			if (key.length === 1) {
 				const count = this.commandCount || 1;
@@ -312,10 +293,8 @@ export class VimEngine {
 			return;
 		}
 
-		// 3. Number prefix (commandCount)
 		if (/^[0-9]$/.test(key)) {
 			if (this.commandCount === 0 && key === '0') {
-				// '0' is move to column 0 motion
 				const startPos = { row: this.cursorRow, col: this.cursorCol };
 				const targetPos = VimMotions.moveLineStart(startPos);
 				if (this.pendingOperator) {
@@ -338,7 +317,6 @@ export class VimEngine {
 		let clearState = true;
 
 		switch (key) {
-			// Mode Switches & Commands
 			case ':':
 			case '/':
 				this.setMode('COMMAND');
@@ -384,7 +362,6 @@ export class VimEngine {
 				this.setMode('INSERT');
 				break;
 
-			// Quick single-character deletions / replacements
 			case 'x': {
 				const deleted = this.buffer.deleteChars(this.cursorRow, this.cursorCol, count);
 				if (deleted.length > 0) {
@@ -471,14 +448,12 @@ export class VimEngine {
 				break;
 			}
 
-			// Operators: d, c, y
 			case 'd':
 			case 'c':
 			case 'y':
 				if (this.mode === 'VISUAL' && this.visualStart) {
 					this.executeOperatorOnVisual(key);
 				} else if (this.pendingOperator === key) {
-					// Repeated operator: dd, cc, yy
 					this.executeLinewiseOperator(key, count);
 				} else {
 					this.pendingOperator = key;
@@ -486,7 +461,6 @@ export class VimEngine {
 				}
 				break;
 
-			// Pasting: p, P
 			case 'p':
 				this.onPaste?.(this.cursorRow, this.cursorCol + 1, this.pendingRegister || '"');
 				this.pendingRegister = null;
@@ -499,7 +473,6 @@ export class VimEngine {
 				this.updateStatusBar();
 				break;
 
-			// Standard Motions: hjkl, w, b, e, $
 			case 'h':
 			case 'j':
 			case 'k':
@@ -593,7 +566,6 @@ export class VimEngine {
 		}
 	}
 
-	/** Deleting costs 1 energy per character, blanks included, so clearing an empty row is no free attack. Returns false if there is not enough. */
 	private payForDeleting(text: string[]): boolean {
 		const cost = text.reduce((sum, line) => sum + line.length, 0);
 		return !this.onEnergyCost || this.onEnergyCost(cost);
@@ -620,11 +592,9 @@ export class VimEngine {
 		}
 	}
 
-	/** Runs d, c or y on a range; enemies between the two corners, or on whole rows, are hit. Returns false if energy ran out. */
 	private applyOperator(
 		operator: 'd' | 'c' | 'y', range: TextRange, from: CursorPos = range.start, to: CursorPos = range.end
 	): boolean {
-		// Whole rows are endless, so only their visible part is used
 		const viewport = range.isLinewise ? this.getViewport?.() : undefined;
 		const register = this.pendingRegister || '"';
 		this.pendingRegister = null;

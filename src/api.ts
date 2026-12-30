@@ -2,14 +2,12 @@ const STORAGE_KEY = 'vim_arena_user';
 
 export interface User {
     name: string;
-    /** Proves to the server who is signed in. Guests have none. */
     token?: string;
 }
 
 export function loadUser(): User | null {
     try {
         const user = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as User | null;
-        // Logins saved by older versions have no token and must sign in again
         return user && (user.token || user.name === 'Guest') ? user : null;
     } catch {
         return null;
@@ -27,7 +25,6 @@ export class ApiError extends Error {
     }
 }
 
-/** fetch() for the score server: adds the login and throws when the server reports an error. */
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     const token = loadUser()?.token;

@@ -25,7 +25,6 @@ const COMMANDS = [
     { command: ':q!', text: 'Log out', path: '/' }
 ];
 const BUTTONS = COMMANDS.slice(0, 2);
-/** Squares in the row of the best player. */
 const BAR_LENGTH = 40;
 const PLACES = ['1st', '2nd', '3rd'];
 
@@ -37,7 +36,6 @@ function timeAgo(date: string): string {
     return `${Math.floor(mins / 1440)}d ago`;
 }
 
-/** What it takes to get above this score. */
 function getGoal(entry: ScoreEntry, best: number): string {
     if (entry.isMe) return 'This is your score.';
     if (best > entry.score) return `You are ${count(best - entry.score, 'kill')} ahead of ${entry.playerName}.`;
@@ -91,7 +89,6 @@ export default function LeaderboardPage() {
             setCommandBuffer('');
         } else if (e.key === 'Enter') {
             if (commandBuffer.startsWith(':')) runCommand(commandBuffer.trim().toLowerCase());
-            // A focused link or button already reacts to Enter by itself
             else if (!commandBuffer && !(e.target instanceof Element && e.target.closest('a, button'))) runCommand(':play');
             setCommandBuffer('');
         } else if (e.key === 'Backspace') {
@@ -101,7 +98,7 @@ export default function LeaderboardPage() {
         } else if (commandBuffer) {
             if (e.key.length === 1) type(commandBuffer + e.key);
         } else if (e.key === ':' || e.key === '/') {
-            e.preventDefault(); // Firefox opens its own search on /
+            e.preventDefault();
             setCommandBuffer(e.key);
         } else if (e.key === 'j' || e.key === 'ArrowDown') {
             e.preventDefault();
@@ -130,7 +127,6 @@ export default function LeaderboardPage() {
             .then((loaded: ScoreEntry[]) => {
                 setScores(loaded);
                 setStatus('loaded');
-                // Start on your own score, or else on the first one to beat
                 const mine = loaded.findIndex(entry => entry.isMe);
                 const ahead = loaded.filter(entry => entry.score >= deviceBest).length;
                 setSelected(mine !== -1 ? mine : Math.max(0, ahead - 1));

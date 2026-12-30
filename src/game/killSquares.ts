@@ -1,8 +1,7 @@
 import type { KillSource } from './GameState';
 
-export type SquareKind = 'player' | 'tower' | 'crash';
+type SquareKind = 'player' | 'tower' | 'crash';
 
-/** One square per kill, or per few kills when there are more than `max`; grouped by who made them. */
 export function getKillSquares(killsBy: Readonly<Record<KillSource, number>>, max: number): { killsPerSquare: number; squares: SquareKind[] } {
 	const player = killsBy.player + killsBy.ultimate;
 	const total = player + killsBy.tower + killsBy.crash;

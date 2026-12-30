@@ -1,26 +1,25 @@
-import { CursorPos, TextRange, ViewportInfo, CharKind } from './types';
+import { CursorPos, TextRange, ViewportInfo } from './types';
 import { TextBuffer } from './TextBuffer';
 
 const LINEWISE_MOTIONS = ['j', 'k', 'G', 'gg'];
-// As in Vim, these also act on the character they land on; all other motions stop before it
 const INCLUSIVE_MOTIONS = ['e', '$', 'f', 't'];
 
 export class VimMotions {
-	public static moveLeft(buffer: TextBuffer, pos: CursorPos, count: number = 1): CursorPos {
+	public static moveLeft(pos: CursorPos, count: number = 1): CursorPos {
 		return {
 			row: pos.row,
 			col: Math.max(0, pos.col - count)
 		};
 	}
 
-	public static moveRight(buffer: TextBuffer, pos: CursorPos, count: number = 1): CursorPos {
+	public static moveRight(pos: CursorPos, count: number = 1): CursorPos {
 		return {
 			row: pos.row,
 			col: pos.col + count
 		};
 	}
 
-	public static moveUp(buffer: TextBuffer, pos: CursorPos, count: number = 1): CursorPos {
+	public static moveUp(pos: CursorPos, count: number = 1): CursorPos {
 		return {
 			row: Math.max(0, pos.row - count),
 			col: pos.col
@@ -171,9 +170,7 @@ export class VimMotions {
 		return null;
 	}
 
-	/** The text an operator (d, c, y) acts on when followed by this motion. */
 	public static getMotionRange(startPos: CursorPos, endPos: CursorPos, motionKey: string): TextRange {
-		// The cursor can stand past the end of the text; then there is nothing left up to `$`
 		if (motionKey === '$' && endPos.col < startPos.col) endPos = startPos;
 
 		const isForward = startPos.row < endPos.row || (startPos.row === endPos.row && startPos.col <= endPos.col);

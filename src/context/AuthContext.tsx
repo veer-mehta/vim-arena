@@ -3,7 +3,6 @@ import { apiFetch, loadUser, saveUser, User } from '../api';
 
 interface AuthContextType {
     user: User | null;
-    /** Exchanges a Google credential for a login on the score server; rejects if that fails. */
     login: (credential: string) => Promise<void>;
     logout: () => void;
     loginAsGuest: () => void;
@@ -19,7 +18,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const changeUser = useCallback((next: User | null) => {
         saveUser(next);
         setUser(next);
-        // The Phaser scene reads the name from here; guests have none
         (window as any).googlePlayerName = next?.token ? next.name.substring(0, 10).toUpperCase() : undefined;
     }, []);
 

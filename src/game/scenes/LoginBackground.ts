@@ -3,7 +3,7 @@ import { VimEngine } from '../vim/VimEngine';
 import { BackgroundTextSystem } from '../systems/BackgroundTextSystem';
 import { Enemy } from '../entities/Enemy';
 import { addGridText, matchScreenResolution, measureCell, viewSize } from '../text';
-import { THEMES } from '../../context/ThemeContext';
+import { THEME } from '../theme';
 
 const TEXT_COLOR = '#181b21';
 
@@ -21,7 +21,7 @@ export class LoginBackground extends Scene {
 
     create() {
         matchScreenResolution(this);
-        this.cameras.main.setBackgroundColor(THEMES.minimal.bg);
+        this.cameras.main.setBackgroundColor(THEME.bg);
         this.cell = measureCell(this);
         this.engine = new VimEngine();
         this.backgroundSystem = new BackgroundTextSystem(this.engine);
@@ -35,19 +35,16 @@ export class LoginBackground extends Scene {
     update(_time: number, delta: number) {
         const view = viewSize(this.cameras.main);
 
-        // Spawn enemies
         this.spawnTimer -= delta;
         if (this.spawnTimer <= 0) {
             this.spawnTimer = 800 + Math.random() * 1000;
             this.spawnEnemy();
         }
 
-        // Update enemies
         for (let i = this.enemies.length - 1; i >= 0; i--) {
             const e = this.enemies[i];
             e.update(delta);
             
-            // Remove if off-screen
             if (
                 e.x < -100 || e.x > view.width + 100 ||
                 e.y < -100 || e.y > view.height + 100
@@ -61,22 +58,21 @@ export class LoginBackground extends Scene {
     private spawnEnemy() {
         const view = viewSize(this.cameras.main);
         const margin = 40;
-        const exit = 120; // past the edge where update() removes them
+        const exit = 120;
         
         let x = 0, y = 0, tx = 0, ty = 0;
         
-        // Spawn edge
         const edge = Math.floor(Math.random() * 4);
-        if (edge === 0) { // left -> right
+        if (edge === 0) {
             x = -margin; y = Math.random() * view.height;
             tx = view.width + exit; ty = y + (Math.random() - 0.5) * 200;
-        } else if (edge === 1) { // right -> left
+        } else if (edge === 1) {
             x = view.width + margin; y = Math.random() * view.height;
             tx = -exit; ty = y + (Math.random() - 0.5) * 200;
-        } else if (edge === 2) { // top -> bottom
+        } else if (edge === 2) {
             x = Math.random() * view.width; y = -margin;
             tx = x + (Math.random() - 0.5) * 200; ty = view.height + exit;
-        } else { // bottom -> top
+        } else {
             x = Math.random() * view.width; y = view.height + margin;
             tx = x + (Math.random() - 0.5) * 200; ty = -exit;
         }

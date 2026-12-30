@@ -1,7 +1,6 @@
 import { GameState } from './GameState';
 import { TOWER_TYPES, getBaseCost } from './entities/TowerTypes';
 
-/** One piece of advice for the next game, based on how this one went. */
 export function getTip(state: GameState): string {
 	const towerCost = getBaseCost(TOWER_TYPES.sniper.pattern) + state.priceIncrease;
 

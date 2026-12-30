@@ -1,5 +1,5 @@
 import { GameObjects, Scene } from 'phaser';
-import { THEMES } from '../../context/ThemeContext';
+import { THEME } from '../theme';
 import { GameState } from '../GameState';
 import { setSoundPaused } from '../sound';
 import { BackgroundTextSystem } from '../systems/BackgroundTextSystem';
@@ -12,12 +12,10 @@ import { VimEngine } from '../vim/VimEngine';
 const TEXT_COLOR = '#1c2026';
 const KEY_PAUSE_MS = 420;
 const REBUILD_MS = 2500;
-/** The waves that are shown, over and over; the last one has a boss. */
 const FIRST_WAVE = 3;
 const LAST_WAVE = 5;
 const MOVES = ['w', 'w', 'w', 'b', 'j', 'j', 'k', 'k', 'e'];
 
-// Right of the middle, because the menu covers the left side. Column and row are shares of the view.
 const TOWERS = [
 	{ register: 's', col: 0.52, row: 0.2 },
 	{ register: 'p', col: 0.68, row: 0.42 },
@@ -26,7 +24,6 @@ const TOWERS = [
 	{ register: 's', col: 0.86, row: 0.68 }
 ];
 
-/** The real game playing itself, for the dashboard. */
 export class DemoArena extends Scene {
 	private engine!: VimEngine;
 	private state!: GameState;
@@ -43,7 +40,7 @@ export class DemoArena extends Scene {
 	constructor() { super('DemoArena'); }
 
 	create() {
-		const T = THEMES.minimal;
+		const T = THEME;
 		matchScreenResolution(this);
 		this.cameras.main.setBackgroundColor(T.bg);
 		this.cell = measureCell(this);
@@ -86,7 +83,6 @@ export class DemoArena extends Scene {
 		this.engine.cursorCol = Math.floor(cols * 0.7);
 		this.isTextDirty = true;
 
-		// The page has not been asked to make noise
 		setSoundPaused(true);
 		const restart = () => this.scene.restart();
 		this.scale.on('resize', restart);
@@ -122,7 +118,6 @@ export class DemoArena extends Scene {
 		return { rows: Math.max(1, Math.ceil(height / this.cell.height)), cols: Math.max(1, Math.ceil(width / this.cell.width)) };
 	}
 
-	/** Builds a tower, and builds it again whenever it is destroyed. */
 	private keepTower(register: string, row: number, col: number): void {
 		this.engine.onPaste?.(row, col, register);
 		const tower = this.towers.activeTowers.find(t => t.row === row && t.col === col);
@@ -148,7 +143,6 @@ export class DemoArena extends Scene {
 			this.press(MOVES[Math.floor(Math.random() * MOVES.length)]);
 		}
 
-		// Stay where the menu does not cover it
 		const { engine } = this;
 		if (engine.cursorCol < cols * 0.45 || engine.cursorCol >= cols) engine.cursorCol = Math.floor(cols * (0.5 + Math.random() * 0.4));
 		engine.cursorRow = Math.min(rows - 1, Math.max(0, engine.cursorRow));

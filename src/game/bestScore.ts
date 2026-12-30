@@ -1,6 +1,5 @@
 const BEST_SCORE_KEY = 'vim_arena_best_score';
 
-/** The most kills in one game on this device, so it works for guests too; 0 if there is none. */
 export function loadBestScore(): number {
 	try {
 		return Number(localStorage.getItem(BEST_SCORE_KEY)) || 0;

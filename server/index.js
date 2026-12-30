@@ -13,17 +13,14 @@ const SESSION_DAYS = 90;
 
 const google = new OAuth2Client();
 const app = express();
-// How many proxies the host puts in front of this server; the request limit needs the real caller's address
 app.set('trust proxy', Number(TRUST_PROXY));
 app.use(cors());
 app.use(express.json());
 
-// shortcut: counted in memory, so each server process has its own count; use a shared store when running several
 const writeLimit = rateLimit({ windowMs: 60_000, limit: 20, message: { error: 'Too many requests' } });
 
 const hash = token => crypto.createHash('sha256').update(token).digest('hex');
 
-/** The signed-in player of a request, or null for guests and expired sessions. */
 async function getPlayer(req) {
   const token = req.get('Authorization')?.replace(/^Bearer /, '');
   if (!token) return null;
@@ -77,7 +74,6 @@ app.get('/me/stats', async (req, res) => {
   const player = await getPlayer(req);
   if (!player) return res.status(401).json({ error: 'Not signed in' });
 
-  // Scores saved before accounts were stored have no playerId field; those can only be matched by name
   const own = { $or: [{ playerId: player.playerId }, { playerId: { $exists: false }, playerName: player.playerName }] };
   const [gamesPlayed, best] = await Promise.all([
     Score.countDocuments(own),
@@ -95,7 +91,6 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
-  // Without a client id, Google tokens issued for any other site would be accepted
   if (!MONGODB_URI || !GOOGLE_CLIENT_ID) {
     console.error('Set MONGODB_URI and GOOGLE_CLIENT_ID before starting the server');
     process.exit(1);

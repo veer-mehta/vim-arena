@@ -61,7 +61,6 @@
     color: var(--yellow);
 }
 
-/* The selected line is the Vim cursor */
 .board-row.is-selected {
     background: var(--cursor);
     color: var(--bg);
@@ -87,7 +86,6 @@
     color: var(--bg);
 }
 
-/* A row of squares, like the enemies; --n is how many */
 .board-bar {
     --square: 8px;
     --step: 12px;
@@ -115,7 +113,6 @@
     }
 }
 
-/* The squares move below the name */
 @media (max-width: 800px) {
     .board {
         padding: 32px 24px 0;
