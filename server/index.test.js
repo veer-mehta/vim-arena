@@ -8,7 +8,11 @@ const Score = require('./models/Score');
 const Session = require('./models/Session');
 
 const connections = [];
-mongoose.connect = async uri => { connections.push(uri); };
+let isDatabaseDown = false;
+mongoose.connect = async uri => {
+  connections.push(uri);
+  if (isDatabaseDown) throw new Error('down');
+};
 const app = require('./index');
 
 let server, url, saved, sessions;
@@ -41,9 +45,17 @@ async function login(sub = 'google-1', given_name = 'Alexandrina') {
   return res.json();
 }
 
-test('a host that loads the file gets the app, already connecting to the database', () => {
+test('a failed database connection is tried again on the next request, a working one is kept', async () => {
+  mock.method(Score, 'find', () => ({ sort: () => ({ limit: () => ({ lean: async () => [] }) }) }));
   assert.equal(typeof app, 'function');
-  assert.deepEqual(connections, ['test-database']);
+  assert.deepEqual(connections, []);
+
+  isDatabaseDown = true;
+  assert.equal((await call('/scores')).status, 500);
+  isDatabaseDown = false;
+  assert.equal((await call('/scores')).status, 200);
+  assert.equal((await call('/scores')).status, 200);
+  assert.deepEqual(connections, ['test-database', 'test-database']);
 });
 
 test('a guest score is stored without an owner', async () => {

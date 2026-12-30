@@ -14,15 +14,25 @@ const SESSION_DAYS = 90;
 if (!MONGODB_URI || !GOOGLE_CLIENT_ID) {
   throw new Error('Set MONGODB_URI and GOOGLE_CLIENT_ID before starting the server');
 }
-mongoose.connect(MONGODB_URI)
-  .then(() => console.log('Connected to MongoDB!'))
-  .catch(err => console.error('MongoDB connection error:', err));
+
+let connection = null;
+function connectDatabase() {
+  connection ??= mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 10_000 }).catch(err => {
+    connection = null;
+    throw err;
+  });
+  return connection;
+}
 
 const google = new OAuth2Client();
 const app = express();
 app.set('trust proxy', Number(TRUST_PROXY));
 app.use(cors());
 app.use(express.json());
+app.use(async (req, res, next) => {
+  await connectDatabase();
+  next();
+});
 
 const writeLimit = rateLimit({ windowMs: 60_000, limit: 20, message: { error: 'Too many requests' } });
 
