@@ -2,11 +2,11 @@ import { Scene } from 'phaser';
 import { Enemy } from '../entities/Enemy';
 import { GameState } from '../GameState';
 import { Tower } from '../entities/Tower';
+import { BOSS_WORDS } from '../words';
 
 const BREAK_MS = 5_000;
 const FIRST_BREAK_MS = 2_000;
 const BOSS_EVERY = 5;
-const BOSS_WORDS = ['segfault', 'deadlock', 'overflow', 'memoryleak', 'nullpointer', 'infiniteloop'];
 const WAVE_ENERGY = 10;
 const BOSS_WAVE_ENERGY = 30;
 

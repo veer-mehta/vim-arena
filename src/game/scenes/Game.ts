@@ -9,6 +9,7 @@ import { BonusSystem } from '../systems/BonusSystem';
 import { PANEL_HEIGHT as TUTORIAL_HEIGHT, TutorialSystem } from '../systems/TutorialSystem';
 import { addGridText, matchScreenResolution, measureCell, textStyle, viewSize } from '../text';
 import { THEME } from '../theme';
+import { FILE_TYPES, isFileType } from '../fileTypes';
 import { count } from '../../format';
 import { getKillSquares } from '../killSquares';
 import { getTip } from '../tips';
@@ -19,6 +20,7 @@ const SCROLLOFF_ROWS = 5;
 const SCROLLOFF_COLS = 5;
 const HUD_HEIGHT = 32;
 const MODE_WIDTH = 128;
+const FILE_TYPE_WIDTH = 72;
 const PANEL_WIDTH = 320;
 const PANEL_PADDING = 16;
 const PICTURE_CELLS = 5;
@@ -92,6 +94,7 @@ export class Game extends Scene {
 	private cursorBlinkTimer: number = 0;
 	private cursorVisible: boolean = true;
 	private hudBg!: GameObjects.Rectangle;
+	private hudFileType!: GameObjects.Text;
 	private hudMessageText!: GameObjects.Text;
 	private hudLives!: GameObjects.Text;
 	private hudScore!: GameObjects.Text;
@@ -141,10 +144,14 @@ export class Game extends Scene {
 
 		this.clipboardBg = this.addBar(T.phaserBgPanel, 41);
 		this.clipboardTitle = this.addPanelText('TOWERS', T.phaserTextDim);
+		const requested = this.registry.get('fileType');
+		const fileType = isFileType(requested) ? requested : 'txt';
+		const { keys: jumpKeys, jump, hint } = FILE_TYPES[fileType];
+		const keys = fileType === 'txt' ? KEYS : [[jumpKeys, jump], ...KEYS];
 		this.keyList = [
 			this.addPanelText('KEYS', T.phaserTextDim),
-			this.addPanelText(KEYS.map(([key]) => key), T.phaserWarning).setLineSpacing(4),
-			this.addPanelText(KEYS.map(([, meaning]) => meaning), T.phaserText).setLineSpacing(4)
+			this.addPanelText(keys.map(([key]) => key), T.phaserWarning).setLineSpacing(4),
+			this.addPanelText(keys.map(([, meaning]) => meaning), T.phaserText).setLineSpacing(4)
 		];
 
 		this.cursorRect = this.add.rectangle(0, 0, this.fontWidth, this.fontHeight, T.phaserCursor, 1.0);
@@ -173,7 +180,7 @@ export class Game extends Scene {
 		this.enemySystem.setTowerProvider(() => this.towerSystem.activeTowers);
 		this.bonusSystem = new BonusSystem(this, this.engine, this.gameState, this.gameAreaStartX, this.fontWidth, this.fontHeight);
 
-		this.backgroundSystem = new BackgroundTextSystem(this.engine);
+		this.backgroundSystem = new BackgroundTextSystem(this.engine, fileType);
 		this.backgroundSystem.isCellProtected = (c, r) => this.towerSystem.isPartOfTower(c, r);
 
 		this.towerSystem.onTowerCreated = () => {
@@ -269,6 +276,7 @@ export class Game extends Scene {
 		this.hudBg = this.addBar(T.phaserBgPanel, 100);
 		this.hudModeBg = this.addBar(T.phaserAccentNum, 100);
 		this.hudModeText = addHudText(0.5, T.bg);
+		this.hudFileType = addHudText(0, T.phaserTextDim).setText(fileType);
 		this.hudMessageText = addHudText(0, T.phaserText);
 		this.hudScore = addHudText(1, T.phaserText);
 		this.hudLives = addHudText(1, T.phaserText);
@@ -321,6 +329,7 @@ export class Game extends Scene {
 		}
 
 		this.layout();
+		if (!isTutorial) this.showBanner(`${fileType}\n${hint}`, T.phaserText);
 
 		const listeners = new AbortController();
 		this.events.once('shutdown', () => listeners.abort());
@@ -483,7 +492,8 @@ export class Game extends Scene {
 		this.hudBg.setPosition(0, bottom).setSize(width, barHeight);
 		this.hudModeBg.setPosition(0, bottom).setSize(MODE_WIDTH, barHeight);
 		this.hudModeText.setPosition(MODE_WIDTH / 2, textY);
-		this.hudMessageText.setPosition(MODE_WIDTH + 16, textY);
+		this.hudFileType.setPosition(MODE_WIDTH + 16, textY);
+		this.hudMessageText.setPosition(MODE_WIDTH + FILE_TYPE_WIDTH, textY);
 		this.hudScore.setPosition(width - 16, textY);
 		this.hudLives.setPosition(width - 184, textY);
 		this.hudEnergyBg.setPosition(width - 520, bottom).setSize(176, barHeight);

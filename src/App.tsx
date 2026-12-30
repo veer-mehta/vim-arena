@@ -14,7 +14,7 @@ export default function App() {
             <Routes>
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/leaderboard" element={<LeaderboardPage />} />
-                <Route path="/play" element={<GamePage />} />
+                <Route path="/play/:fileType?" element={<GamePage />} />
                 <Route path="/tutorial" element={<GamePage mode="tutorial" />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

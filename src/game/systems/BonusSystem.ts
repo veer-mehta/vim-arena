@@ -66,7 +66,7 @@ export class BonusSystem {
 		const view = this.vim.getViewport?.();
 		if (!view) return null;
 		const row = view.startRow + Math.floor(Math.random() * (view.endRow - view.startRow));
-		const words = Array.from((this.vim.lines[row] ?? '').matchAll(/\S+/g), match => ({ row, col: match.index, text: match[0] }))
+		const words = Array.from((this.vim.lines[row] ?? '').matchAll(/\w+/g), match => ({ row, col: match.index, text: match[0] }))
 			.filter(({ col, text }) =>
 				col >= view.startCol && col + text.length <= view.endCol &&
 				Math.abs(row - this.vim.cursorRow) + Math.abs(col - this.vim.cursorCol) >= MIN_DISTANCE &&

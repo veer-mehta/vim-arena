@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import type { Game } from 'phaser';
 import { createGame } from '../game/createGame';
 import { loadFonts } from '../game/text';
@@ -7,6 +7,7 @@ import { Game as MainGame } from '../game/scenes/Game';
 
 export default function GamePage({ mode }: { mode?: string }) {
     const navigate = useNavigate();
+    const { fileType } = useParams();
     const gameRef = useRef<Game | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
@@ -33,7 +34,7 @@ export default function GamePage({ mode }: { mode?: string }) {
 
         let isUnmounted = false;
         loadFonts().then(() => {
-            if (!isUnmounted && containerRef.current) gameRef.current = createGame(containerRef.current, MainGame, mode);
+            if (!isUnmounted && containerRef.current) gameRef.current = createGame(containerRef.current, MainGame, { mode, fileType });
         });
 
         return () => {
@@ -43,7 +44,7 @@ export default function GamePage({ mode }: { mode?: string }) {
                 gameRef.current = null;
             }
         };
-    }, [navigate, mode]);
+    }, [navigate, mode, fileType]);
 
     return <div ref={containerRef} id="game-container" />;
 }

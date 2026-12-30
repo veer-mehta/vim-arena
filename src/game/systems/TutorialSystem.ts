@@ -20,7 +20,7 @@ const DOT_SIZE = 8;
 const YELLOW = 0xe6b800;
 const GREY = 0x333333;
 const COMBO_GOAL = 4;
-const BOSS_WORD = 'deadlock';
+const BOSS_WORD = 'umbrella';
 
 interface Cell { row: number; col: number }
 
@@ -206,7 +206,7 @@ export class TutorialSystem {
 		{
 			title: 'BEAT THE BOSS',
 			text: 'Every fifth wave has a boss: a word that loses letters as you hurt it. Search it, then delete.',
-			keys: [[['/', 'd', 'e', 'a', 'd', 'Enter'], ''], [['d', 'w'], 'delete']],
+			keys: [[['/', ...BOSS_WORD.slice(0, 4), 'Enter'], ''], [['d', 'w'], 'delete']],
 			start: () => {
 				this.placeCursor({ row: 12, col: 4 });
 				const { x, y } = this.getCenter(19, 22);
@@ -298,7 +298,7 @@ export class TutorialSystem {
 			this.showKeys(mission.keys);
 			this.getProgress = mission.start();
 		} else {
-			this.setText('READY TO PLAY', '', 'You know it all. Survive wave after wave, and beat the bosses.');
+			this.setText('READY TO PLAY', '', 'Survive wave after wave, and beat the bosses. Next time, pick csv, md, js or py on the dashboard: each has its own way to jump.');
 			this.showKeys([[['Enter'], 'start a real game']]);
 			this.helpText.setText(':q! leave');
 		}

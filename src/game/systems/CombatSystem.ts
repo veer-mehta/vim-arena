@@ -6,6 +6,17 @@ import { playSound } from '../sound';
 import { TowerSystem } from './TowerSystem';
 
 const MELEE_RANGE = 36;
+const PATH_MOTIONS = ['%', '*', '#'];
+
+interface Cell { row: number; col: number }
+
+function isNearPath(cell: Cell, from: Cell, to: Cell): boolean {
+    const rows = to.row - from.row;
+    const cols = to.col - from.col;
+    const share = ((cell.row - from.row) * rows + (cell.col - from.col) * cols) / (rows ** 2 + cols ** 2);
+    const nearest = Math.min(1, Math.max(0, share));
+    return Math.hypot(from.row + rows * nearest - cell.row, from.col + cols * nearest - cell.col) <= 1;
+}
 
 export class CombatSystem {
     private readonly scene: Scene;
@@ -23,7 +34,7 @@ export class CombatSystem {
         const vim = ts.vim;
         if (vim) {
             vim.onAction = (action: string, start: any, end: any) => this.handleVimAction(action, start, end);
-            vim.onMotion = (_type: string, from: any, to: any) => this.handleVimMotion(from, to);
+            vim.onMotion = (type: string, from: any, to: any) => this.handleVimMotion(type, from, to);
             vim.onSearch = (query: string) => this.handleVimSearch(query);
         }
     }
@@ -170,21 +181,35 @@ export class CombatSystem {
         }
     }
 
-    private handleVimMotion(from: { row: number; col: number }, to: { row: number; col: number }): void {
-        if (from.row === to.row) this.flashCells(from, to, 0xffffff);
+    private handleVimMotion(type: string, from: Cell, to: Cell): void {
+        const isParagraph = type === '}' || type === '{';
+        const isPath = PATH_MOTIONS.includes(type) && from.row !== to.row;
+        if (from.row !== to.row && !isParagraph && !isPath) return;
+
+        const ts = this.towerSystem as any;
+        const view = ts.vim.getViewport?.();
+        const start = { row: Math.min(from.row, to.row), col: isParagraph && view ? view.startCol : Math.min(from.col, to.col) };
+        const end = { row: Math.max(from.row, to.row), col: isParagraph && view ? view.endCol - 1 : Math.max(from.col, to.col) };
+        if (isPath) this.flashPath(from, to);
+        else this.flashCells(start, end, 0xffffff);
 
         for (const e of this.currentEnemies) {
             if (e.isDead) continue;
             const { row, col, length } = e.cells;
-
-            if (from.row === to.row && row === from.row) {
-                const minC = Math.min(from.col, to.col);
-                const maxC = Math.max(from.col, to.col);
-                if (col + length > minC && col <= maxC) {
-                    if (e.takeDamage(1)) this.gameState.addKill('player');
-                }
-            }
+            const isHit = isPath
+                ? Array.from({ length }, (_, i) => col + i).some(c => isNearPath({ row, col: c }, from, to))
+                : row >= start.row && row <= end.row && col + length > start.col && col <= end.col;
+            if (isHit && e.takeDamage(1)) this.gameState.addKill('player');
         }
+    }
+
+    private flashPath(from: Cell, to: Cell): void {
+        const { gutterWidth, fontWidth, fontHeight } = this.towerSystem as any;
+        const x = (col: number) => gutterWidth + (col + 0.5) * fontWidth;
+        const y = (row: number) => (row + 0.5) * fontHeight;
+        const path = this.scene.add.line(0, 0, x(from.col), y(from.row), x(to.col), y(to.row), 0xffffff, 0.35)
+            .setOrigin(0, 0).setLineWidth(fontHeight / 2).setDepth(9);
+        this.scene.tweens.add({ targets: path, alpha: 0, duration: 300, onComplete: () => path.destroy() });
     }
 
     private handleVimSearch(query: string): void {
