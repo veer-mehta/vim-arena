@@ -1,4 +1,5 @@
 import { Scene, GameObjects } from 'phaser';
+import { addGridText } from '../text';
 import { TowerType } from './TowerTypes';
 
 /**
@@ -63,13 +64,7 @@ export class Tower {
         for (let i = 0; i < type.pattern.length; i++) {
             const x = Math.floor(gutterWidth + startCol * fontWidth);
             const y = Math.floor((startRow + i) * fontHeight);
-            const t = scene.add.text(x, y, type.pattern[i], {
-                fontFamily: '"Press Start 2P", monospace',
-                fontSize: `${fontHeight}px`,
-                color: '#ffffff',
-                resolution: 3,
-            }).setOrigin(0, 0).setDepth(15);
-            this.overlayLines.push(t);
+            this.overlayLines.push(addGridText(scene, x, y, type.pattern[i], '#ffffff', fontHeight).setDepth(15));
         }
     }
 
@@ -94,6 +89,11 @@ export class Tower {
             this.refreshOverlay();
         }
         return this.isDead;
+    }
+
+    repair(): void {
+        this.currentHp = this.type.maxHp;
+        this.refreshOverlay();
     }
 
     tickCooldown(delta: number): void {

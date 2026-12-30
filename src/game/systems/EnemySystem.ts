@@ -3,6 +3,13 @@ import { Enemy } from '../entities/Enemy';
 import { GameState } from '../GameState';
 import { Tower } from '../entities/Tower';
 
+const BREAK_MS = 5_000;
+const FIRST_BREAK_MS = 2_000;
+const BOSS_EVERY = 5;
+const BOSS_WORDS = ['segfault', 'deadlock', 'overflow', 'memoryleak', 'nullpointer', 'infiniteloop'];
+export const WAVE_ENERGY = 10;
+export const BOSS_WAVE_ENERGY = 30;
+
 export class EnemySystem {
     private readonly scene: Scene;
     private readonly gameState: GameState;
@@ -11,8 +18,16 @@ export class EnemySystem {
     private readonly fontHeight: number;
 
     public spawnEnabled: boolean = true;
+    /** `boss` is its word, or null in a wave without one. */
+    public onWaveStart?: (wave: number, boss: string | null) => void;
+    public onWaveCleared?: (wave: number, energy: number) => void;
     private enemies: Enemy[] = [];
     private spawnTimer: number = 0;
+    private leftToSpawn: number = 0;
+    private nextBoss: string | null = null;
+    private breakLeft: number = FIRST_BREAK_MS;
+    /** Between two waves, and before the first. */
+    public isBreak: boolean = true;
     private getTowers: () => Tower[] = () => [];
 
     constructor(scene: Scene, gameState: GameState, gutterWidth: number, fontWidth: number, fontHeight: number) {
@@ -29,23 +44,11 @@ export class EnemySystem {
 
     get activeEnemies(): Enemy[] { return this.enemies; }
 
+    /** How many enemies this wave has; before the first wave, that of the first. */
+    get waveSize(): number { return 5 + Math.max(1, this.gameState.wave) * 3; }
+
     update(delta: number, scrollX: number, scrollY: number, vpW: number, vpH: number): void {
-        const diff = this.gameState.difficulty;
-
-        this.spawnTimer -= delta;
-        if (this.spawnEnabled && this.spawnTimer <= 0 && this.enemies.length < 35) {
-            this.spawnTimer = Math.max(400, 3000 / diff);
-
-            // Attack a tower outside the view where it stands, or scrolling away would keep it safe
-            const towers = this.getTowers();
-            const target = towers[Math.floor(Math.random() * towers.length)];
-            const isInView = !target || (
-                target.worldX >= scrollX && target.worldX <= scrollX + vpW &&
-                target.worldY >= scrollY && target.worldY <= scrollY + vpH
-            );
-            if (isInView) this.spawnEnemy(scrollX, scrollY, vpW, vpH, diff);
-            else this.spawnEnemy(target.worldX - vpW / 2, target.worldY - vpH / 2, vpW, vpH, diff);
-        }
+        if (this.spawnEnabled) this.updateWave(delta, scrollX, scrollY, vpW, vpH);
 
         for (const e of this.enemies) e.update(delta);
 
@@ -61,6 +64,54 @@ export class EnemySystem {
         for (let i = this.enemies.length - 1; i >= 0; i--) {
             if (this.enemies[i].isDead) this.enemies.splice(i, 1);
         }
+    }
+
+    private updateWave(delta: number, scrollX: number, scrollY: number, vpW: number, vpH: number): void {
+        if (this.isBreak) {
+            this.breakLeft -= delta;
+            if (this.breakLeft <= 0) this.startWave();
+            return;
+        }
+        if (this.leftToSpawn === 0) {
+            if (this.enemies.length === 0) this.finishWave();
+            return;
+        }
+
+        this.spawnTimer -= delta;
+        if (this.spawnTimer > 0 || this.enemies.length >= 35) return;
+        const diff = this.gameState.difficulty;
+        this.spawnTimer = Math.max(400, 2000 / diff);
+        this.leftToSpawn -= 1;
+
+        // Attack a tower outside the view where it stands, or scrolling away would keep it safe
+        const towers = this.getTowers();
+        const target = towers[Math.floor(Math.random() * towers.length)];
+        const isInView = !target || (
+            target.worldX >= scrollX && target.worldX <= scrollX + vpW &&
+            target.worldY >= scrollY && target.worldY <= scrollY + vpH
+        );
+        if (isInView) this.spawnEnemy(scrollX, scrollY, vpW, vpH, diff);
+        else this.spawnEnemy(target.worldX - vpW / 2, target.worldY - vpH / 2, vpW, vpH, diff);
+    }
+
+    private startWave(): void {
+        this.isBreak = false;
+        this.spawnTimer = 0;
+        this.gameState.wave += 1;
+        const { wave } = this.gameState;
+        this.leftToSpawn = this.waveSize;
+        this.nextBoss = wave % BOSS_EVERY === 0 ? BOSS_WORDS[Math.floor(Math.random() * BOSS_WORDS.length)] : null;
+        this.onWaveStart?.(wave, this.nextBoss);
+    }
+
+    private finishWave(): void {
+        this.isBreak = true;
+        this.breakLeft = BREAK_MS;
+        const { wave } = this.gameState;
+        const energy = wave % BOSS_EVERY === 0 ? BOSS_WAVE_ENERGY : WAVE_ENERGY;
+        this.gameState.energy += energy;
+        for (const tower of this.getTowers()) tower.repair();
+        this.onWaveCleared?.(wave, energy);
     }
 
     private findNearestTower(enemy: Enemy, towers: Tower[]): Tower | null {
@@ -90,8 +141,13 @@ export class EnemySystem {
         }
 
         const baseSpeed = 90 * Math.sqrt(diff);
+        if (this.nextBoss) {
+            this.addBoss(x, y, baseSpeed * 0.3, this.nextBoss.length * 3 * this.gameState.wave, this.nextBoss);
+            this.nextBoss = null;
+            return;
+        }
         let speed = baseSpeed;
-        let hp = 1 + Math.floor((diff - 1) * 2);
+        let hp = 1 + Math.floor((diff - 1) * 1.2);
         let color = 0xbf616a;
 
         const r = Math.random();
@@ -101,7 +157,17 @@ export class EnemySystem {
             speed = baseSpeed * 0.4; hp = Math.max(3, hp * 3);               color = 0x81a1c1;
         }
 
-        this.enemies.push(new Enemy(this.scene, x, y, speed, hp, color, this.fontWidth, this.fontHeight, this.gutterWidth));
+        this.addEnemy(x, y, speed, hp, color);
+    }
+
+    addBoss(x: number, y: number, speed: number, hp: number, word: string): Enemy {
+        return this.addEnemy(x, y, speed, hp, 0xe04a3f, word);
+    }
+
+    addEnemy(x: number, y: number, speed: number, hp: number, color: number = 0xbf616a, word: string = ''): Enemy {
+        const enemy = new Enemy(this.scene, x, y, speed, hp, color, this.fontWidth, this.fontHeight, this.gutterWidth, word);
+        this.enemies.push(enemy);
+        return enemy;
     }
 
     destroy(): void {

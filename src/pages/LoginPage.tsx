@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { VimLayout } from '../components/VimLayout';
-import { AUTO, Game, Scale, Types } from 'phaser';
-import { LoginBackground } from '../game/scenes/LoginBackground';
+import { GameBackground } from '../components/GameBackground';
 
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+const loadBackground = () => import('../game/scenes/LoginBackground').then(module => module.LoginBackground);
 
 const GoogleIcon = () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style={{ marginRight: '10px', display: 'inline-block', verticalAlign: 'middle', marginTop: '-2px' }}>
@@ -25,8 +25,6 @@ export default function LoginPage() {
     const [vimMode, setVimMode] = useState<'NORMAL' | 'COMMAND'>('NORMAL');
     const [isGoogleHovered, setIsGoogleHovered] = useState(false);
     const [isGuestHovered, setIsGuestHovered] = useState(false);
-    const gameRef = useRef<Game | null>(null);
-    const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         if (!isLoading && user) {
@@ -117,47 +115,16 @@ export default function LoginPage() {
         }
     }, [isLoading, user, login]);
 
-    useEffect(() => {
-        if (isLoading || !containerRef.current || gameRef.current) return;
-
-        const config: Types.Core.GameConfig = {
-            type: AUTO,
-            width: '100%',
-            height: '100%',
-            parent: containerRef.current,
-            backgroundColor: '#050505',
-            scale: {
-                mode: Scale.RESIZE,
-                autoCenter: Scale.CENTER_BOTH,
-            },
-            render: {
-                pixelArt: false,
-                roundPixels: true,
-                antialias: true
-            },
-            scene: [LoginBackground],
-        };
-
-        gameRef.current = new Game(config);
-
-        return () => {
-            if (gameRef.current) {
-                gameRef.current.destroy(true);
-                gameRef.current = null;
-            }
-        };
-    }, [isLoading]);
-
     if (isLoading) return null;
 
     return (
         <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden' }}>
-            <div ref={containerRef} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', zIndex: 0 }} />
+            <GameBackground loadScene={loadBackground} />
             <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', zIndex: 1 }}>
                 <VimLayout
                     gutterLines={40}
                     vimMode={vimMode}
-                    filename="auth.html"
+                    filename="Sign in"
                     statusShortcuts=""
                     commandBuffer={commandBuffer}
                     cmdHint={navHint}
@@ -173,7 +140,7 @@ export default function LoginPage() {
 
                 <div style={{ background: 'var(--bg-alt)', border: '1px solid var(--border)', padding: '48px 64px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '40px', borderRadius: '4px' }}>
                     <div style={{ textAlign: 'center' }}>
-                        <div style={{ fontSize: '13px', color: 'var(--text)', letterSpacing: '2px', marginBottom: '8px' }}>AUTHENTICATION</div>
+                        <div style={{ fontSize: '13px', color: 'var(--text)', letterSpacing: '2px', marginBottom: '8px' }}>SIGN IN TO SAVE YOUR SCORES</div>
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '240px' }}>

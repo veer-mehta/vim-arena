@@ -75,6 +75,10 @@ export const TOWER_TYPES: Record<string, TowerType> = {
 	}
 };
 
+export function isPatternAt(lines: string[], row: number, col: number, pattern: string[]): boolean {
+	return pattern.every((patternLine, r) => (lines[row + r] ?? '').startsWith(patternLine, col));
+}
+
 /** Energy to build a pattern: one per cell of its bounding box. */
 export function getBaseCost(pattern: string[]): number {
 	return Math.max(...pattern.map(line => line.length)) * pattern.length;

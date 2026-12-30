@@ -42,7 +42,7 @@ export class Projectile {
         this.vx = Math.cos(angle) * speed;
         this.vy = Math.sin(angle) * speed;
 
-        const color = explosionRadius > 0 ? 0xff5533 : 0xffee44;
+        const color = explosionRadius > 0 ? 0xff5533 : 0xffffff;
         const size = explosionRadius > 0 ? 10 : 6;
         this.visual = scene.add.rectangle(x, y, size, size, color).setDepth(25);
     }

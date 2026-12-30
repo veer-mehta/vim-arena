@@ -1,0 +1,230 @@
+.dash {
+    --pixel: 'Press Start 2P', monospace;
+    width: 100%;
+}
+
+/* ── The arena, with the menu on top; its sizes are multiples of the 16px letters, so none is cut ── */
+.dash-hero {
+    position: relative;
+    padding: 48px 32px;
+    overflow: hidden;
+}
+
+.dash-menu {
+    position: relative;
+    width: 432px;
+    max-width: 100%;
+    padding: 32px 0 16px;
+    background: var(--bg);
+}
+
+.dash-name {
+    padding: 0 24px;
+    font: 24px/32px var(--pixel);
+    overflow-wrap: anywhere;
+}
+
+.dash-best {
+    padding: 0 24px;
+    margin: 8px 0 24px;
+    font: 16px/24px var(--pixel);
+    color: var(--yellow);
+}
+
+.dash-item {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    height: 48px;
+    padding: 0 24px;
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: 14px 'JetBrains Mono', monospace;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dash-item code {
+    width: 160px;
+    font: 16px var(--pixel);
+    color: var(--text);
+}
+
+/* The selected line is the Vim cursor */
+.dash-item.is-selected,
+.dash-item.is-selected code {
+    background: var(--cursor);
+    color: var(--bg);
+}
+
+.dash-item:focus-visible {
+    outline: 2px solid var(--yellow);
+    outline-offset: 2px;
+}
+
+.dash-rival {
+    padding: 0 24px;
+    margin-top: 24px;
+    min-height: 48px;
+    font-size: 14px;
+    line-height: 24px;
+    color: var(--text-dim);
+}
+
+.dash-rival strong {
+    color: var(--text);
+}
+
+/* ── Below the arena ── */
+.dash-section {
+    padding: 56px 56px 0;
+}
+
+.dash-section h2 {
+    font: 16px/24px var(--pixel);
+    color: var(--text);
+    margin-bottom: 8px;
+}
+
+.dash-section > p {
+    max-width: 68ch;
+    font-size: 14px;
+    line-height: 24px;
+    color: var(--text-dim);
+    margin-bottom: 32px;
+}
+
+.dash-towers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(208px, 1fr));
+    gap: 40px;
+}
+
+.dash-tower pre {
+    height: 120px;
+    display: flex;
+    align-items: center;
+    font: 24px/24px var(--pixel);
+    color: var(--text);
+}
+
+.dash-tower h3 {
+    font: 16px/24px var(--pixel);
+    margin-top: 16px;
+}
+
+.dash-tower p {
+    font-size: 14px;
+    line-height: 24px;
+    color: var(--text-dim);
+    margin-bottom: 16px;
+}
+
+.dash-build {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 16px;
+    font-size: 14px;
+    white-space: nowrap;
+    color: var(--yellow);
+}
+
+.dash-build span {
+    margin-left: 8px;
+}
+
+.dash-stat {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    max-width: 208px;
+    font-size: 14px;
+    line-height: 24px;
+    color: var(--text-dim);
+}
+
+.dash-bar {
+    display: flex;
+    gap: 4px;
+}
+
+.dash-bar i {
+    width: 8px;
+    height: 8px;
+    background: #333;
+}
+
+.dash-bar i.is-full {
+    background: var(--yellow);
+}
+
+.dash-keys {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 40px;
+}
+
+.dash-keys h3 {
+    font: 16px/24px var(--pixel);
+    color: var(--text-dim);
+    margin-bottom: 8px;
+}
+
+.dash-key {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 44px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--text-dim);
+}
+
+.dash-caps {
+    display: flex;
+    gap: 4px;
+    flex: 0 0 132px;
+}
+
+.dash-cap {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #333;
+    color: var(--text);
+    font: 16px var(--pixel);
+    transition: background-color 0.3s;
+}
+
+.dash-cap.is-lit {
+    background: var(--yellow);
+    color: var(--bg);
+    transition: none;
+}
+
+@media (max-width: 720px) {
+    .dash-hero {
+        padding: 16px;
+    }
+
+    .dash-section {
+        padding: 40px 24px 0;
+    }
+
+    .dash-item code {
+        width: auto;
+        min-width: 144px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dash-cap {
+        transition: none;
+    }
+}

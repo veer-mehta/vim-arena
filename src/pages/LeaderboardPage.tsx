@@ -1,9 +1,12 @@
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { CSSProperties, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { NavBar } from '../components/NavBar';
 import { VimLayout } from '../components/VimLayout';
 import { apiFetch } from '../api';
+import { count } from '../format';
+import { loadBestScore } from '../game/bestScore';
+import './dashboard.css';
+import './leaderboard.css';
 
 interface ScoreEntry {
     _id: string;
@@ -13,256 +16,193 @@ interface ScoreEntry {
     isMe: boolean;
 }
 
-function timeAgo(dateStr: string): string {
-    try {
-        const diff = Date.now() - new Date(dateStr).getTime();
-        const mins  = Math.floor(diff / 60000);
-        const hours = Math.floor(diff / 3600000);
-        const days  = Math.floor(diff / 86400000);
-        if (mins < 2)   return 'just now';
-        if (mins < 60)  return `${mins}m ago`;
-        if (hours < 24) return `${hours}h ago`;
-        return `${days}d ago`;
-    } catch { return ''; }
+const COMMANDS = [
+    { command: ':play', text: 'Enter the arena', path: '/play' },
+    { command: ':db', text: 'Go to the dashboard', path: '/dashboard' },
+    { command: ':dashboard', text: 'Go to the dashboard', path: '/dashboard' },
+    { command: ':tutorial', text: 'Learn it by playing', path: '/tutorial' },
+    { command: ':q', text: 'Go to the dashboard', path: '/dashboard' },
+    { command: ':q!', text: 'Log out', path: '/' }
+];
+const BUTTONS = COMMANDS.slice(0, 2);
+/** Squares in the row of the best player. */
+const BAR_LENGTH = 40;
+const PLACES = ['1st', '2nd', '3rd'];
+
+function timeAgo(date: string): string {
+    const mins = Math.floor((Date.now() - new Date(date).getTime()) / 60000);
+    if (mins < 2) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    if (mins < 1440) return `${Math.floor(mins / 60)}h ago`;
+    return `${Math.floor(mins / 1440)}d ago`;
+}
+
+/** What it takes to get above this score. */
+function getGoal(entry: ScoreEntry, best: number): string {
+    if (entry.isMe) return 'This is your score.';
+    if (best > entry.score) return `You are ${count(best - entry.score, 'kill')} ahead of ${entry.playerName}.`;
+    return `${count(entry.score - best + 1, best > 0 ? 'more kill' : 'kill')} to pass ${entry.playerName}.`;
+}
+
+function findPlayer(scores: ScoreEntry[], query: string): number {
+    return query ? scores.findIndex(entry => entry.playerName.toLowerCase().includes(query.toLowerCase())) : -1;
 }
 
 function highlight(text: string, query: string) {
-    if (!query) return <>{text}</>;
-    const idx = text.toLowerCase().indexOf(query.toLowerCase());
-    if (idx === -1) return <>{text}</>;
-    return (
-        <>
-            {text.slice(0, idx)}
-            <span style={{ background: 'var(--visual)', color: 'var(--yellow)', borderRadius: '1px', padding: '0 2px' }}>
-                {text.slice(idx, idx + query.length)}
-            </span>
-            {text.slice(idx + query.length)}
-        </>
-    );
+    const start = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
+    if (start === -1) return text;
+    const end = start + query.length;
+    return <>{text.slice(0, start)}<mark>{text.slice(start, end)}</mark>{text.slice(end)}</>;
 }
 
-const RANK_MARKERS = ['★', '◆', '◇'];
-
 export default function LeaderboardPage() {
-    const navigate       = useNavigate();
+    const navigate = useNavigate();
     const { logout } = useAuth();
-    const [scores, setScores]     = useState<ScoreEntry[]>([]);
-    const [loading, setLoading]   = useState(true);
-    const [failed, setFailed]     = useState(false);
+    const [scores, setScores] = useState<ScoreEntry[]>([]);
+    const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
+    const [deviceBest] = useState(loadBestScore);
+    const [selected, setSelected] = useState(0);
     const [commandBuffer, setCommandBuffer] = useState('');
-    const [vimMode, setVimMode] = useState<'NORMAL' | 'COMMAND' | 'SEARCH'>('NORMAL');
+    const listRef = useRef<HTMLOListElement>(null);
 
-    const cmdRef = useRef(commandBuffer);
-    cmdRef.current = commandBuffer;
-
-    const isSearch    = commandBuffer.startsWith('/');
+    const isSearch = commandBuffer.startsWith('/');
     const searchQuery = isSearch ? commandBuffer.slice(1) : '';
 
-    const displayedScores = useMemo(() => {
-        if (!searchQuery) return scores;
-        return scores.filter(s =>
-            s.playerName.toLowerCase().includes(searchQuery.toLowerCase())
-        );
-    }, [scores, searchQuery]);
+    const runCommand = (command: string) => {
+        const path = COMMANDS.find(item => item.command === command)?.path;
+        if (command === ':q!') logout();
+        if (path) navigate(path, { replace: command === ':q!' });
+    };
 
-    const cmdHint = useMemo(() => {
-        if (isSearch) return `FIND: "${searchQuery}" [${displayedScores.length}]`;
-        if (commandBuffer.startsWith(':p')) return 'PLAY \u2192 START';
-        if (commandBuffer.startsWith(':d')) return 'BACK \u2192 DASHBOARD';
-        if (commandBuffer.startsWith(':q!')) return 'EXIT \u2192 LOGOUT';
-        if (commandBuffer.startsWith(':q')) return 'BACK \u2192 DASHBOARD';
-        return '';
-    }, [commandBuffer, isSearch, searchQuery, displayedScores.length]);
+    const select = (index: number) => {
+        const next = Math.min(scores.length - 1, Math.max(0, index));
+        setSelected(next);
+        listRef.current?.children[next]?.scrollIntoView({ block: 'center' });
+    };
+
+    const type = (text: string) => {
+        setCommandBuffer(text);
+        const found = text.startsWith('/') ? findPlayer(scores, text.slice(1)) : -1;
+        if (found !== -1) select(found);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+            setCommandBuffer('');
+        } else if (e.key === 'Enter') {
+            if (commandBuffer.startsWith(':')) runCommand(commandBuffer.trim().toLowerCase());
+            // A focused link or button already reacts to Enter by itself
+            else if (!commandBuffer && !(e.target instanceof Element && e.target.closest('a, button'))) runCommand(':play');
+            setCommandBuffer('');
+        } else if (e.key === 'Backspace') {
+            type(commandBuffer.slice(0, -1));
+        } else if (e.ctrlKey || e.metaKey) {
+            return;
+        } else if (commandBuffer) {
+            if (e.key.length === 1) type(commandBuffer + e.key);
+        } else if (e.key === ':' || e.key === '/') {
+            e.preventDefault(); // Firefox opens its own search on /
+            setCommandBuffer(e.key);
+        } else if (e.key === 'j' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            select(selected + 1);
+        } else if (e.key === 'k' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            select(selected - 1);
+        } else if (e.key === 'g') {
+            select(0);
+        } else if (e.key === 'G') {
+            select(scores.length - 1);
+        }
+    };
+    const handleKeyDownRef = useRef(handleKeyDown);
+    handleKeyDownRef.current = handleKeyDown;
 
     useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            const cur = cmdRef.current;
-            const curIsSearch = cur.startsWith('/');
-
-            if (e.key === 'Escape') { 
-                setCommandBuffer(''); 
-                setVimMode('NORMAL');
-                return; 
-            }
-
-            if (e.key === 'Enter') {
-                if (curIsSearch) return;
-                const cmd = cur.trim().toLowerCase();
-                
-                if (cmd === ':play') {
-                    navigate('/play');
-                } else if (cmd === ':db' || cmd === ':dashboard') {
-                    navigate('/dashboard');
-                } else if (cmd === ':q!') {
-                    logout();
-                    navigate('/', { replace: true });
-                } else if (cmd === ':q') {
-                    navigate('/dashboard');
-                } else if (cmd === ':leaderboard' || cmd === ':lb') {
-                    // Already here, just clear
-                }
-
-                setCommandBuffer('');
-                setVimMode('NORMAL');
-                return;
-            }
-
-            if (e.key === 'Backspace') {
-                setCommandBuffer(p => p.slice(0, -1));
-                if (cur.length <= 1) setVimMode('NORMAL');
-                return;
-            }
-
-            if (e.key.length === 1) {
-                if (e.key === '/') e.preventDefault();
-                if (cur === '' && (e.key === '/' || e.key === ':')) {
-                    setCommandBuffer(e.key);
-                    setVimMode(e.key === '/' ? 'SEARCH' : 'COMMAND');
-                } else if (cur.length > 0) {
-                    setCommandBuffer(p => p + e.key);
-                }
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [navigate]);
+        const listener = (e: KeyboardEvent) => handleKeyDownRef.current(e);
+        window.addEventListener('keydown', listener);
+        return () => window.removeEventListener('keydown', listener);
+    }, []);
 
     useEffect(() => {
         apiFetch('/scores')
             .then(r => r.json())
-            .then(setScores)
+            .then((loaded: ScoreEntry[]) => {
+                setScores(loaded);
+                setStatus('loaded');
+                // Start on your own score, or else on the first one to beat
+                const mine = loaded.findIndex(entry => entry.isMe);
+                const ahead = loaded.filter(entry => entry.score >= deviceBest).length;
+                setSelected(mine !== -1 ? mine : Math.max(0, ahead - 1));
+            })
             .catch(e => {
                 console.error('Failed to load scores', e);
-                setFailed(true);
-            })
-            .finally(() => setLoading(false));
-    }, []);
+                setStatus('failed');
+            });
+    }, [deviceBest]);
 
-    const rankOf = (entry: ScoreEntry) => scores.indexOf(entry);
+    const mine = scores.findIndex(entry => entry.isMe);
+    const best = Math.max(deviceBest, scores[mine]?.score ?? 0);
+    const topScore = scores[0]?.score ?? 0;
+
+    let standing = 'You have no kills yet';
+    if (mine !== -1) standing = `You are ${PLACES[mine] ?? `${mine + 1}th`}`;
+    else if (best > 0) standing = `Your best: ${count(best, 'kill')}`;
+
+    let cmdHint = '';
+    if (searchQuery) cmdHint = scores[findPlayer(scores, searchQuery)]?.playerName ?? 'No player with that name';
+    else if (commandBuffer.length > 1) cmdHint = COMMANDS.find(item => item.command.startsWith(commandBuffer.trim().toLowerCase()))?.text ?? '';
 
     return (
         <VimLayout
-            gutterLines={Math.max(40, displayedScores.length + 6)}
-            vimMode={vimMode}
+            gutterLines={60}
+            vimMode={isSearch ? 'SEARCH' : commandBuffer ? 'COMMAND' : 'NORMAL'}
             commandBuffer={commandBuffer}
             cmdHint={cmdHint}
-            filename="leaderboard.html [RO]"
-            statusShortcuts={`${displayedScores.length} records`}
-            gutterLineHeight={28}
-            bodyAlignItems="stretch"
+            filename="Leaderboard"
+            statusShortcuts="j/k, /name"
         >
-            <NavBar activePage="leaderboard" />
-            
-            <div style={{ padding: '60px 40px', maxWidth: '1000px', margin: '0 auto', width: '100%' }}>
-                
-                {/* Header Section */}
-                <div style={{ marginBottom: '48px' }}>
-                    <h1 style={{ fontFamily: '"Press Start 2P", monospace', fontSize: '24px', color: 'var(--text)', letterSpacing: '4px', marginBottom: '12px' }}>
-                        RANKINGS
-                    </h1>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <div style={{ display: 'flex', gap: '24px', fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                            <span>&lt;name&gt; SEARCH</span>
-                            <span>:play START GAME</span>
-                            <span>:db BACK TO DASHBOARD</span>
-                        </div>
+            <main className="dash board">
+                <div className="board-head">
+                    <div>
+                        <h1 className="dash-name">Leaderboard</h1>
+                        <p className="dash-best">{standing}</p>
+                        <p className="board-goal">{scores[selected] && getGoal(scores[selected], best)}</p>
                     </div>
+                    <nav>
+                        {BUTTONS.map(({ command, text }) => (
+                            <button key={command} type="button" className="dash-item" onClick={() => runCommand(command)}>
+                                <code>{command}</code>
+                                {text}
+                            </button>
+                        ))}
+                    </nav>
                 </div>
 
-                {/* Grid */}
-                <div style={{ border: '1px solid var(--border)', background: 'var(--bg-alt)', borderRadius: '2px' }}>
-                    {loading ? (
-                        <div style={{ padding: '40px', color: 'var(--text-dim)', fontSize: '12px' }}>LOADING RECORDS...</div>
-                    ) : displayedScores.length === 0 ? (
-                        <div style={{ padding: '40px', color: 'var(--text-dim)', fontSize: '12px' }}>{failed ? 'COULD NOT LOAD SCORES, TRY AGAIN LATER' : 'NO DATA AVAILABLE'}</div>
-                    ) : (
-                        <div>
-                            {/* Headers */}
-                            <div style={{
-                                display: 'grid',
-                                gridTemplateColumns: '80px 1fr 120px 120px',
-                                gap: '16px',
-                                padding: '20px 32px',
-                                borderBottom: '1px solid var(--border)',
-                                fontSize: '10px',
-                                letterSpacing: '2px',
-                                color: 'var(--text-muted)',
-                                textTransform: 'uppercase'
-                            }}>
-                                <span>RANK</span>
-                                <span>OPERATOR</span>
-                                <span style={{ textAlign: 'right' }}>KILLS</span>
-                                <span style={{ textAlign: 'right' }}>DATE</span>
-                            </div>
+                {status === 'loading' && <p className="board-note">Loading the scores...</p>}
+                {status === 'failed' && <p className="board-note">Could not load the scores. Try again later.</p>}
+                {status === 'loaded' && scores.length === 0 && <p className="board-note">No scores yet. Play a game to be the first.</p>}
 
-                            {/* Rows */}
-                            <div style={{ maxHeight: 'calc(100vh - 400px)', overflowY: 'auto' }}>
-                                {displayedScores.map((entry) => {
-                                    const i = rankOf(entry);
-                                    const isMe = entry.isMe;
-                                    const isTop = i < 3;
-
-                                    return (
-                                        <div
-                                            key={entry._id}
-                                            style={{
-                                                display: 'grid',
-                                                gridTemplateColumns: '80px 1fr 120px 120px',
-                                                gap: '16px',
-                                                alignItems: 'center',
-                                                padding: '16px 32px',
-                                                borderBottom: '1px solid var(--border)',
-                                                background: isMe ? 'rgba(255,255,255,0.02)' : 'transparent',
-                                                transition: 'all 0.2s ease'
-                                            }}
-                                        >
-                                            <span style={{ 
-                                                fontSize: isTop ? '14px' : '12px', 
-                                                color: isTop ? 'var(--yellow)' : 'var(--text-muted)',
-                                                fontFamily: 'monospace'
-                                            }}>
-                                                {RANK_MARKERS[i] ?? (i + 1).toString().padStart(2, '0')}
-                                            </span>
-
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                                <span style={{
-                                                    fontFamily: 'monospace',
-                                                    fontSize: '14px',
-                                                    color: isMe ? 'var(--text)' : 'var(--text-dim)',
-                                                }}>
-                                                    {highlight(entry.playerName, searchQuery)}
-                                                </span>
-                                                {isMe && (
-                                                    <span style={{ 
-                                                        fontSize: '9px', 
-                                                        color: 'var(--yellow)', 
-                                                        border: '1px solid var(--yellow)', 
-                                                        padding: '1px 4px',
-                                                        borderRadius: '1px'
-                                                    }}>YOU</span>
-                                                )}
-                                            </div>
-
-                                            <span style={{
-                                                fontFamily: '"Press Start 2P", monospace',
-                                                fontSize: '11px',
-                                                color: isTop ? 'var(--yellow)' : 'var(--text)',
-                                                textAlign: 'right',
-                                            }}>
-                                                {entry.score}
-                                            </span>
-
-                                            <span style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'right', fontFamily: 'monospace' }}>
-                                                {timeAgo(entry.date)}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
+                <ol ref={listRef} className="board-list">
+                    {scores.map((entry, i) => (
+                        <li
+                            key={entry._id}
+                            className={`board-row${entry.isMe ? ' is-me' : ''}${i === selected ? ' is-selected' : ''}`}
+                            onMouseEnter={() => setSelected(i)}
+                        >
+                            <span className="board-rank">{i + 1}</span>
+                            <span>{highlight(entry.playerName, searchQuery)}</span>
+                            <span
+                                className="board-bar"
+                                aria-hidden="true"
+                                style={{ '--n': topScore > 0 ? Math.ceil(entry.score / topScore * BAR_LENGTH) : 0 } as CSSProperties}
+                            />
+                            <span>{entry.score}</span>
+                            <span className="board-date">{timeAgo(entry.date)}</span>
+                        </li>
+                    ))}
+                </ol>
+            </main>
         </VimLayout>
     );
 }

@@ -2,6 +2,7 @@ import { Scene } from 'phaser';
 import { Enemy } from '../entities/Enemy';
 import { Projectile } from '../entities/Projectile';
 import { GameState } from '../GameState';
+import { playSound } from '../sound';
 import { TowerSystem } from './TowerSystem';
 
 const MELEE_RANGE = 36;
@@ -61,7 +62,7 @@ export class CombatSystem {
 
                         vim.lines[r] = curLine.substring(0, c) + ' ' + curLine.substring(c + 1);
                         vim.onRenderRow?.(r);
-                        if (e.takeDamage(1)) this.gameState.addKill();
+                        if (e.takeDamage(1)) this.gameState.addKill('player');
                         hit = true;
                         break;
                     }
@@ -81,13 +82,14 @@ export class CombatSystem {
                 for (const e of enemies) {
                     if (e.isDead) continue;
                     if (Math.hypot(e.x - tower.worldX, e.y - tower.worldY) <= tower.type.range) {
-                        if (e.takeDamage(tower.type.damage)) this.gameState.addKill();
+                        if (e.takeDamage(tower.type.damage)) this.gameState.addKill('tower');
                         fired = true;
                     }
                 }
                 if (fired) {
                     tower.resetFireCooldown();
-                    const circle = this.scene.add.circle(tower.worldX, tower.worldY, tower.type.range, tower.type.color, 0.3).setDepth(15);
+                    playSound('shot', -12);
+                    const circle = this.scene.add.circle(tower.worldX, tower.worldY, tower.type.range).setStrokeStyle(2, tower.type.color, 0.5).setDepth(15);
                     this.scene.tweens.add({ targets: circle, alpha: 0, duration: 300, onComplete: () => circle.destroy() });
                 }
                 continue;
@@ -103,6 +105,7 @@ export class CombatSystem {
             }
             if (nearest) {
                 tower.resetFireCooldown();
+                playSound('shot', tower.type.explosionRadius ? -12 : 0);
                 const dx = nearest.targetX - nearest.x;
                 const dy = nearest.targetY - nearest.y;
                 const distToTarget = Math.hypot(dx, dy);
@@ -121,7 +124,7 @@ export class CombatSystem {
                     tower.type.projectileSpeed, 
                     tower.type.damage, 
                     tower.type.range,
-                    () => this.gameState.addKill(),
+                    () => this.gameState.addKill('tower'),
                     tower.type.explosionRadius
                 ));
             }
@@ -141,9 +144,10 @@ export class CombatSystem {
                 if (Math.hypot(e.x - tower.worldX, e.y - tower.worldY) <= MELEE_RANGE) {
                     // Deal damage to tower
                     this.towerSystem.towerTakeDamage(tower, e.attackDamage);
+                    if (!tower.isDead) playSound('towerHit');
                     
                     // Kill the enemy on impact
-                    if (e.takeDamage(e.hp + 1)) this.gameState.addKill(); // Ensure it dies
+                    if (e.takeDamage(e.hp + 1)) this.gameState.addKill('crash'); // Ensure it dies
                     
                     // Break so this enemy doesn't hit multiple towers in one frame
                     break;
@@ -152,27 +156,31 @@ export class CombatSystem {
         }
     }
 
+    /** Lights up the cells an action hits. */
+    private flashCells(from: { row: number; col: number }, to: { row: number; col: number }, color: number): void {
+        const ts = this.towerSystem as any;
+        const cells = this.scene.add.rectangle(
+            ts.gutterWidth + Math.min(from.col, to.col) * ts.fontWidth,
+            Math.min(from.row, to.row) * ts.fontHeight,
+            (Math.abs(to.col - from.col) + 1) * ts.fontWidth,
+            (Math.abs(to.row - from.row) + 1) * ts.fontHeight,
+            color, 0.35
+        ).setOrigin(0, 0).setDepth(9);
+        this.scene.tweens.add({ targets: cells, alpha: 0, duration: 300, onComplete: () => cells.destroy() });
+    }
+
     private handleVimAction(action: string, start: { row: number; col: number }, end: { row: number; col: number }): void {
         if (action !== 'delete' && action !== 'change') return;
 
         const ts = this.towerSystem as any;
-        // Create a "deletion blast" in the specified range
-        const fx = this.scene.add.rectangle(
-            ts.gutterWidth + (start.col + (end.col - start.col + 1) / 2) * ts.fontWidth,
-            (start.row + (end.row - start.row + 1) / 2) * ts.fontHeight,
-            (end.col - start.col + 1) * ts.fontWidth,
-            (end.row - start.row + 1) * ts.fontHeight,
-            0xff0000, 0.4
-        ).setDepth(15);
-        this.scene.tweens.add({ targets: fx, alpha: 0, duration: 400, onComplete: () => fx.destroy() });
+        this.flashCells(start, end, 0xb32d2d);
 
         for (const e of this.currentEnemies) {
             if (e.isDead) continue;
-            const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
-            const row = Math.floor(e.y / ts.fontHeight);
+            const { row, col, length } = e.cells;
 
-            if (row >= start.row && row <= end.row && col >= start.col && col <= end.col) {
-                if (e.takeDamage(10)) this.gameState.addKill(); // Massive damage for tactical deletions
+            if (row >= start.row && row <= end.row && col + length > start.col && col <= end.col) {
+                if (e.takeDamage(10)) this.gameState.addKill('player'); // Massive damage for tactical deletions
             }
         }
     }
@@ -181,27 +189,19 @@ export class CombatSystem {
         // "Motion Dash": Damage enemies in the path of the cursor
         const ts = this.towerSystem as any;
         
-        // Visual effect for the dash
-        const line = this.scene.add.line(0, 0, 
-            ts.gutterWidth + from.col * ts.fontWidth + ts.fontWidth / 2, 
-            from.row * ts.fontHeight + ts.fontHeight / 2,
-            ts.gutterWidth + to.col * ts.fontWidth + ts.fontWidth / 2, 
-            to.row * ts.fontHeight + ts.fontHeight / 2,
-            0x00ffff, 0.6
-        ).setOrigin(0).setDepth(15);
-        this.scene.tweens.add({ targets: line, alpha: 0, duration: 300, onComplete: () => line.destroy() });
+        // Only a move along one row hits anything
+        if (from.row === to.row) this.flashCells(from, to, 0xffffff);
 
         for (const e of this.currentEnemies) {
             if (e.isDead) continue;
-            const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
-            const row = Math.floor(e.y / ts.fontHeight);
+            const { row, col, length } = e.cells;
 
             // Simple path check: if it's a single line motion
             if (from.row === to.row && row === from.row) {
                 const minC = Math.min(from.col, to.col);
                 const maxC = Math.max(from.col, to.col);
-                if (col >= minC && col <= maxC) {
-                    if (e.takeDamage(1)) this.gameState.addKill(); // Dash damage
+                if (col + length > minC && col <= maxC) {
+                    if (e.takeDamage(1)) this.gameState.addKill('player'); // Dash damage
                 }
             }
         }
@@ -212,31 +212,24 @@ export class CombatSystem {
         const ts = this.towerSystem as any;
         const vim = ts.vim;
 
-        // "Search & Teleport": Jump to the first matching enemy
-        for (const e of this.currentEnemies) {
-            if (e.isDead || !e.label) continue;
-            if (e.label.includes(query)) {
-                // Calculate grid position
-                const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
-                const row = Math.floor(e.y / ts.fontHeight);
+        // "Search & Teleport": jump to the enemy with exactly this label, or else one that contains it
+        const targets = this.currentEnemies.filter(e => !e.isDead && e.label);
+        const e = targets.find(enemy => enemy.label === query) ?? targets.find(enemy => enemy.label!.includes(query));
+        if (!e) return;
 
-                // Visual teleport effect at start and end
-                const flash1 = this.scene.add.circle(ts.gutterWidth + vim.cursorCol * ts.fontWidth + ts.fontWidth/2, vim.cursorRow * ts.fontHeight + ts.fontHeight/2, 20, 0x00ffff, 0.5).setDepth(30);
-                const flash2 = this.scene.add.circle(e.x, e.y, 30, 0xffff00, 0.6).setDepth(30);
-                this.scene.tweens.add({ targets: [flash1, flash2], alpha: 0, scale: 2, duration: 400, onComplete: () => { flash1.destroy(); flash2.destroy(); } });
+        const { row, col } = e.cells;
+        this.flashCells({ row, col }, { row, col: col + e.cells.length - 1 }, 0xe6b800);
 
-                // Move cursor
-                vim.cursorCol = col;
-                vim.cursorRow = row;
-                vim.triggerCursorMoved();
+        // The enemy may still be outside the map
+        vim.cursorCol = Math.max(0, col);
+        vim.cursorRow = Math.max(0, row);
+        vim.triggerCursorMoved();
 
-                // Deal damage
-                if (e.takeDamage(10)) this.gameState.addKill(); 
+        if (e.takeDamage(10)) this.gameState.addKill('player');
 
-                this.scene.cameras.main.shake(100, 0.005);
-                break; // Only jump to the first one found
-            }
-        }
+        // Phaser multiplies the distance by the zoom twice
+        const cam = this.scene.cameras.main;
+        cam.shake(100, 0.005 / cam.zoom ** 2);
     }
 
     destroy(): void {

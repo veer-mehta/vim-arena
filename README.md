@@ -19,7 +19,11 @@ Vim Arena is tower defense game, where you navigate, build, and defend using Vim
 | `p` / `"sp` | Paste the last copy / from a register (`"sp` `"rp` `"pp` `"bp` build towers) |
 | `x` / `dd` | Delete current cell or line |
 | `i` / `a` | Enter Insert Mode |
+| `/x` | Jump to the enemy marked `x` and hit it; also works with the word of a boss |
+| `:ult` | Destroy every enemy for 20 energy |
+| `:mute` | Turn the sound off or on |
 | `:wq` / `:q!` | Save the score and quit / quit without saving |
+| `:w` / `:e!` | After a game: save and play again / play again without saving |
 
 ### INSERT MODE
 | KEY | ACTION |
@@ -27,6 +31,16 @@ Vim Arena is tower defense game, where you navigate, build, and defend using Vim
 | `Esc` | Return to Normal Mode |
 | `Char` | Place a 1-HP wall at cursor |
 | `BS` | Remove character/structure |
+
+---
+
+## How a Game Goes
+
+- Enemies come in waves, with a short break after each one to build. Beating a wave gives energy.
+- Every fifth wave has a boss: a word such as `segfault` that loses letters as you hurt it.
+- Now and then a word turns to gold. Delete it before it fades to get 20 energy.
+- Kill 3 or more enemies quickly with your own keys for a combo, which gives more energy per kill.
+- The game ends when the last tower falls.
 
 ---
 

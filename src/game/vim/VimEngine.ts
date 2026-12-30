@@ -9,6 +9,14 @@ export { VimMotions } from './VimMotions';
 // shortcut: Vim has no limit, but every row and column reached is filled with text
 const MAX_COUNT = 999;
 
+// The keyboard's own repeat starts late and is slow, so held movement keys are repeated here
+const REPEAT_DELAY_MS = 180;
+const REPEAT_INTERVAL_MS = 25;
+const MOVEMENT_KEYS: Record<string, 'h' | 'j' | 'k' | 'l'> = {
+	h: 'h', j: 'j', k: 'k', l: 'l', ArrowLeft: 'h', ArrowDown: 'j', ArrowUp: 'k', ArrowRight: 'l'
+};
+const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'];
+
 export class VimEngine {
 	public buffer: TextBuffer;
 
@@ -22,8 +30,9 @@ export class VimEngine {
 	public commandBuffer: string = '';
 	public pendingRegister: string | null = null;
 
-	// Held movement keys for diagonal support
-	private pressedMovementKeys: Set<string> = new Set();
+	// Movement keys being held; two at once move diagonally
+	private heldKeys: Set<string> = new Set();
+	private repeatIn: number = 0;
 
 	// Direct references for compatibility
 	public get lines(): string[] {
@@ -39,13 +48,15 @@ export class VimEngine {
 	public onRenderRow?: (row: number) => void;
 	public onRenderAll?: () => void;
 	public onCursorMoved?: () => void;
-	public onStatusUpdate?: (left: string, right: string) => void;
+	/** The command being typed, or the keys waiting for the rest of a command. */
+	public onStatusUpdate?: (status: string) => void;
 	public onPaste?: (row: number, col: number, register: string) => void;
 	/** `isCut` is true when the text was removed from the buffer rather than copied. */
 	public onYank?: (pattern: string[], register: string, isCut: boolean) => void;
 	public onQuit?: () => void;
 	public onSaveQuit?: (name?: string) => void;
 	public onLeaderboard?: () => void;
+	public onUnknownCommand?: (command: string) => void;
 
 	// Combat & Educational hooks
 	public onAction?: (action: 'delete' | 'change' | 'yank', start: CursorPos, end: CursorPos) => void;
@@ -67,8 +78,18 @@ export class VimEngine {
 	}
 
 	public handleKeyDown(event: KeyboardEvent): void {
+		// AltGr reports Ctrl and Alt together and types a character, so it is not a shortcut
+		if (event.metaKey || (event.ctrlKey && !event.altKey)) {
+			this.releaseKeys();
+			return;
+		}
+		// Shift arrives as a key of its own and must not cancel the d of d$
+		if (MODIFIER_KEYS.includes(event.key)) return;
+
+		const isMovement = event.key in MOVEMENT_KEYS;
+		if (!isMovement) this.releaseKeys();
+
 		if (event.key === 'Escape') {
-			this.pressedMovementKeys.clear();
 			this.pendingOperator = null;
 			this.pendingAction = null;
 			this.commandCount = 0;
@@ -78,25 +99,12 @@ export class VimEngine {
 			return;
 		}
 
-		// Global arrow key navigation
-		switch (event.key) {
-			case 'ArrowUp':
-				this.cursorRow = Math.max(0, this.cursorRow - 1);
-				this.triggerCursorMoved();
-				return;
-			case 'ArrowDown':
-				this.buffer.ensureRow(this.cursorRow + 1);
-				this.cursorRow++;
-				this.triggerCursorMoved();
-				return;
-			case 'ArrowLeft':
-				this.cursorCol = Math.max(0, this.cursorCol - 1);
-				this.triggerCursorMoved();
-				return;
-			case 'ArrowRight':
-				this.cursorCol++;
-				this.triggerCursorMoved();
-				return;
+		// Arrow keys work in every mode
+		if (isMovement && event.key.length > 1) {
+			if (event.repeat) return;
+			this.holdKey(event.key);
+			this.moveCursor(this.heldDirections());
+			return;
 		}
 
 		if (this.mode === 'INSERT') {
@@ -108,19 +116,61 @@ export class VimEngine {
 			return;
 		}
 
-		if ('hjkl'.includes(event.key) && event.key.length === 1) {
-			this.pressedMovementKeys.add(event.key);
+		// The l of fl or "l is an argument, not a movement
+		if (isMovement && !this.pendingAction && this.pendingRegister !== '"') {
+			if (event.repeat) return;
+			if (!this.pendingOperator) this.holdKey(event.key);
 		}
 		this.handleNormalOrVisualMode(event);
 	}
 
 	public handleKeyUp(event: KeyboardEvent): void {
-		this.pressedMovementKeys.delete(event.key);
+		// With Shift down, letting go of l is reported as L
+		this.heldKeys.delete(event.key.length === 1 ? event.key.toLowerCase() : event.key);
 	}
 
 	/** Call when the window loses focus: key-up events are not delivered then. */
 	public releaseKeys(): void {
-		this.pressedMovementKeys.clear();
+		this.heldKeys.clear();
+	}
+
+	/** Call every frame: keeps the cursor moving while a movement key is held. */
+	public update(delta: number): void {
+		if (this.heldKeys.size === 0) return;
+		this.repeatIn -= delta;
+		while (this.repeatIn <= 0) {
+			this.repeatIn += REPEAT_INTERVAL_MS;
+			this.moveCursor(this.heldDirections());
+		}
+	}
+
+	private holdKey(key: string): void {
+		if (this.heldKeys.size === 0) this.repeatIn = REPEAT_DELAY_MS;
+		this.heldKeys.add(key);
+	}
+
+	private heldDirections(): Set<string> {
+		return new Set(Array.from(this.heldKeys, key => MOVEMENT_KEYS[key]));
+	}
+
+	private moveCursor(directions: Set<string>): void {
+		const from = { row: this.cursorRow, col: this.cursorCol };
+		const to = this.getMoveTarget(from, directions, 1);
+		this.cursorRow = to.row;
+		this.cursorCol = to.col;
+		// Only hjkl hit enemies on the way; arrow keys just move
+		const letter = Array.from(this.heldKeys).find(key => key.length === 1);
+		if (letter) this.onMotion?.(letter, from, to);
+		this.triggerCursorMoved();
+	}
+
+	private getMoveTarget(from: CursorPos, directions: Set<string>, count: number): CursorPos {
+		let pos = { ...from };
+		if (directions.has('h')) pos = VimMotions.moveLeft(this.buffer, pos, count);
+		if (directions.has('l')) pos = VimMotions.moveRight(this.buffer, pos, count);
+		if (directions.has('k')) pos = VimMotions.moveUp(this.buffer, pos, count);
+		if (directions.has('j')) pos = VimMotions.moveDown(this.buffer, pos, count);
+		return pos;
 	}
 
 	private handleInsertMode(event: KeyboardEvent): void {
@@ -133,7 +183,7 @@ export class VimEngine {
 				this.cursorCol--;
 				this.onRenderRow?.(this.cursorRow);
 			}
-		} else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+		} else if (event.key.length === 1) {
 			this.buffer.setChar(this.cursorRow, this.cursorCol, event.key, false);
 			this.cursorCol++;
 			this.onRenderRow?.(this.cursorRow);
@@ -145,17 +195,21 @@ export class VimEngine {
 		if (event.key === 'Enter') {
 			const cmd = this.commandBuffer;
 			const saveQuit = /^:wq(?:\s+(.+))?$/.exec(cmd.trimEnd());
+			let isUnknown = false;
 
 			if (cmd === ':ultimate' || cmd === ':ult') this.onUltimate?.();
 			else if (saveQuit) this.onSaveQuit?.(saveQuit[1]);
-			else if (cmd === ':q!' || cmd === ':db') this.onQuit?.();
+			else if (cmd === ':q!' || cmd === ':q' || cmd === ':db') this.onQuit?.();
 			else if (cmd === ':lb') this.onLeaderboard?.();
 			else if (cmd.startsWith('/')) {
 				this.onSearch?.(cmd.substring(1));
 			}
+			else isUnknown = cmd.length > 1;
 
 			this.commandBuffer = '';
 			this.setMode('NORMAL');
+			// Last, so a message about it is not replaced by the new status
+			if (isUnknown) this.onUnknownCommand?.(cmd);
 		} else if (event.key === 'Backspace') {
 			this.commandBuffer = this.commandBuffer.slice(0, -1);
 			if (this.commandBuffer.length === 0) {
@@ -163,7 +217,7 @@ export class VimEngine {
 			} else {
 				this.updateStatusBar();
 			}
-		} else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+		} else if (event.key.length === 1) {
 			this.commandBuffer += event.key;
 			this.updateStatusBar();
 		}
@@ -191,7 +245,7 @@ export class VimEngine {
 
 		// 2. Pending Single-Char Actions (r, f, F, t, T, g)
 		if (this.pendingAction === 'r') {
-			if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+			if (key.length === 1) {
 				const count = this.commandCount || 1;
 				const limit = Math.min(count, this.buffer.getLineLength(this.cursorRow) - this.cursorCol);
 				for (let i = 0; i < limit; i++) {
@@ -209,7 +263,9 @@ export class VimEngine {
 		if (this.pendingAction === 'g') {
 			if (key === 'g') {
 				const startPos = { row: this.cursorRow, col: this.cursorCol };
-				const targetPos = VimMotions.moveToFirstLine();
+				const targetPos = this.commandCount > 0
+					? VimMotions.moveToLastLine(this.buffer, this.commandCount)
+					: VimMotions.moveToFirstLine();
 				if (this.pendingOperator) {
 					this.executeOperatorWithMotion('gg', startPos, targetPos);
 				} else {
@@ -226,7 +282,7 @@ export class VimEngine {
 		}
 
 		if (this.pendingAction && ['f', 'F', 't', 'T'].includes(this.pendingAction)) {
-			if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+			if (key.length === 1) {
 				const count = this.commandCount || 1;
 				const action = this.pendingAction;
 				const till = action === 't' || action === 'T';
@@ -457,12 +513,7 @@ export class VimEngine {
 				const viewport = this.getViewport ? this.getViewport() : undefined;
 
 				if ('hjkl'.includes(key)) {
-					for (let i = 0; i < count; i++) {
-						if (this.pressedMovementKeys.has('h')) targetPos = VimMotions.moveLeft(this.buffer, targetPos, 1);
-						if (this.pressedMovementKeys.has('l')) targetPos = VimMotions.moveRight(this.buffer, targetPos, 1);
-						if (this.pressedMovementKeys.has('k')) targetPos = VimMotions.moveUp(this.buffer, targetPos, 1);
-						if (this.pressedMovementKeys.has('j')) targetPos = VimMotions.moveDown(this.buffer, targetPos, 1);
-					}
+					targetPos = this.getMoveTarget(targetPos, this.heldDirections().add(key), count);
 				} else if (key === 'w') {
 					targetPos = VimMotions.moveForwardWord(this.buffer, targetPos, count);
 				} else if (key === 'b') {
@@ -514,7 +565,12 @@ export class VimEngine {
 			pattern.push(line.slice(sc, ec + 1));
 		}
 
-		this.onYank?.(pattern, this.pendingRegister || '"', operator !== 'y');
+		const register = this.pendingRegister || '"';
+		this.pendingRegister = null;
+		this.pendingOperator = null;
+		this.commandCount = 0;
+		if (operator !== 'y' && !this.payForDeleting(pattern)) return;
+		this.onYank?.(pattern, register, operator !== 'y');
 
 		if (operator === 'd' || operator === 'c') {
 			for (let r = sr; r <= er; r++) {
@@ -535,19 +591,21 @@ export class VimEngine {
 		} else {
 			this.setMode('NORMAL');
 		}
+	}
 
-		this.pendingRegister = null;
-		this.pendingOperator = null;
-		this.commandCount = 0;
+	/** Deleting costs 1 energy per character, blanks included, so clearing an empty row is no free attack. Returns false if there is not enough. */
+	private payForDeleting(text: string[]): boolean {
+		const cost = text.reduce((sum, line) => sum + line.length, 0);
+		return !this.onEnergyCost || this.onEnergyCost(cost);
 	}
 
 	private executeLinewiseOperator(operator: 'd' | 'c' | 'y', count: number): void {
 		const range: TextRange = {
 			start: { row: this.cursorRow, col: 0 },
-			end: { row: this.cursorRow + count - 1, col: 999 },
+			end: { row: this.cursorRow + count - 1, col: 0 },
 			isLinewise: true
 		};
-		if (this.applyOperator(operator, range, range.start, range.end, this.getViewport?.()) && operator === 'c') {
+		if (this.applyOperator(operator, range) && operator === 'c') {
 			this.cursorCol = 0;
 		}
 	}
@@ -556,19 +614,18 @@ export class VimEngine {
 		if (!this.pendingOperator) return;
 		const operator = this.pendingOperator;
 		const range = VimMotions.getMotionRange(startPos, targetPos, motionKey);
-		const topLeft = { row: Math.min(startPos.row, targetPos.row), col: Math.min(startPos.col, targetPos.col) };
-		const bottomRight = { row: Math.max(startPos.row, targetPos.row), col: Math.max(startPos.col, targetPos.col) };
-
-		if (this.applyOperator(operator, range, topLeft, bottomRight) && operator !== 'y') {
+		if (this.applyOperator(operator, range, startPos, targetPos) && operator !== 'y') {
 			this.cursorRow = range.start.row;
 			this.cursorCol = range.isLinewise ? startPos.col : range.start.col;
 		}
 	}
 
-	/** Runs d, c or y on a range; enemies between the two corners are hit. Returns false if energy ran out. */
+	/** Runs d, c or y on a range; enemies between the two corners, or on whole rows, are hit. Returns false if energy ran out. */
 	private applyOperator(
-		operator: 'd' | 'c' | 'y', range: TextRange, topLeft: CursorPos, bottomRight: CursorPos, viewport?: ViewportInfo
+		operator: 'd' | 'c' | 'y', range: TextRange, from: CursorPos = range.start, to: CursorPos = range.end
 	): boolean {
+		// Whole rows are endless, so only their visible part is used
+		const viewport = range.isLinewise ? this.getViewport?.() : undefined;
 		const register = this.pendingRegister || '"';
 		this.pendingRegister = null;
 		this.pendingOperator = null;
@@ -580,12 +637,16 @@ export class VimEngine {
 			return true;
 		}
 
-		const cost = text.reduce((sum, line) => sum + line.length, 0);
-		if (this.onEnergyCost && !this.onEnergyCost(cost)) return false;
+		if (!this.payForDeleting(text)) return false;
 
 		this.buffer.deleteRange(range, viewport);
 		if (operator === 'd') this.onYank?.(text, register, true);
-		this.onAction?.(operator === 'c' ? 'change' : 'delete', topLeft, bottomRight);
+		const cols = viewport ? [viewport.startCol, viewport.endCol] : [from.col, to.col];
+		this.onAction?.(
+			operator === 'c' ? 'change' : 'delete',
+			{ row: range.start.row, col: Math.min(...cols) },
+			{ row: range.end.row, col: Math.max(...cols) }
+		);
 		this.onRenderAll?.();
 		if (operator === 'c') this.setMode('INSERT');
 		return true;
@@ -598,22 +659,14 @@ export class VimEngine {
 	}
 
 	public updateStatusBar(): void {
-		let left: string;
-		if (this.mode === 'COMMAND') {
-			left = this.commandBuffer;
-		} else {
-			left = `-- ${this.mode} --`;
-			if (this.commandCount > 0) left += `  ${this.commandCount}`;
-			if (this.pendingRegister) {
-				if (this.pendingRegister === '"') {
-					left += ' " [select reg: s/r/p/b]';
-				} else {
-					left += ` "${this.pendingRegister} [type p to paste]`;
-				}
-			}
-			if (this.pendingOperator) left += ` ${this.pendingOperator}`;
+		let status = this.commandBuffer;
+		if (this.mode !== 'COMMAND') {
+			status = this.commandCount > 0 ? String(this.commandCount) : '';
+			if (this.pendingRegister === '"') status += '" + s r p b';
+			else if (this.pendingRegister) status += `"${this.pendingRegister} + p`;
+			status += this.pendingOperator ?? '';
 		}
-		this.onStatusUpdate?.(left, `${this.cursorRow + 1},${this.cursorCol + 1}`);
+		this.onStatusUpdate?.(status);
 	}
 
 	public triggerCursorMoved(): void {

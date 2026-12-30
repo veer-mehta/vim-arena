@@ -1,4 +1,4 @@
-import { TowerType, TOWER_TYPES, getBaseCost } from '../entities/TowerTypes';
+import { TowerType, TOWER_TYPES, getBaseCost, isPatternAt } from '../entities/TowerTypes';
 import { GameState } from '../GameState';
 
 const COPY_COST = 5;
@@ -35,8 +35,7 @@ export class ClipboardSystem {
 
 	getEntryCost(entry: ClipboardEntry): number {
 		if (entry.baseEnergyCost === 0) return 0;
-		const timePenalty = Math.floor(this.gameState.elapsedSeconds / 120) * 5;
-		return entry.baseEnergyCost + timePenalty;
+		return entry.baseEnergyCost + this.gameState.priceIncrease;
 	}
 
 	private cropPattern(p: string[]): string[] {
@@ -85,15 +84,21 @@ export class ClipboardSystem {
 			return croppedT.every((line, i) => line === croppedYank[i]);
 		});
 
+		// Towers have blank side columns, which cropping removes; without them the copy would not work as a tower
+		const padded = croppedYank.map(line => ` ${line} `);
+		const hasTower = Object.values(TOWER_TYPES).some(t =>
+			padded.some((line, row) => [...line].some((_, col) => isPatternAt(padded, row, col, t.pattern)))
+		);
+
 		const towerType: TowerType = known ?? {
-			name: 'Custom Structure',
+			name: 'Copied text',
 			maxHp: 1,
 			damage: 0,
 			range: 0,
 			fireRate: 0,
 			projectileSpeed: 0,
 			color: 0x888888,
-			pattern: croppedYank,
+			pattern: hasTower ? padded : croppedYank,
 		};
 
 		const entry = { towerType, pattern: croppedYank, baseEnergyCost: getBaseCost(croppedYank) };

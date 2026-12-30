@@ -1,0 +1,144 @@
+.board {
+    max-width: 1100px;
+    padding: 48px 56px 0;
+}
+
+.board-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px 32px;
+    margin-bottom: 40px;
+}
+
+.board-head .dash-name,
+.board-head .dash-best {
+    padding: 0;
+}
+
+.board-head .dash-best {
+    margin-bottom: 8px;
+}
+
+.board-goal {
+    min-height: 24px;
+    font-size: 14px;
+    line-height: 24px;
+    color: var(--text-dim);
+}
+
+.board-head nav {
+    margin: 0 -24px;
+}
+
+.board-head .dash-item:hover {
+    color: var(--text);
+}
+
+.board-head .dash-item code {
+    width: 96px;
+    min-width: 0;
+}
+
+.board-list {
+    list-style: none;
+    margin: 0 -24px;
+}
+
+.board-row {
+    display: grid;
+    grid-template-columns: 32px 176px 1fr auto 88px;
+    align-items: center;
+    gap: 0 24px;
+    height: 48px;
+    padding: 0 24px;
+    font: 16px var(--pixel);
+    color: var(--text);
+}
+
+.board-row.is-me {
+    color: var(--yellow);
+}
+
+/* The selected line is the Vim cursor */
+.board-row.is-selected {
+    background: var(--cursor);
+    color: var(--bg);
+}
+
+.board-rank,
+.board-date {
+    color: var(--text-dim);
+}
+
+.board-date {
+    font: 14px 'JetBrains Mono', monospace;
+    text-align: right;
+}
+
+.is-selected .board-rank,
+.is-selected .board-date {
+    color: inherit;
+}
+
+.board-row mark {
+    background: var(--yellow);
+    color: var(--bg);
+}
+
+/* A row of squares, like the enemies; --n is how many */
+.board-bar {
+    --square: 8px;
+    --step: 12px;
+    width: calc(var(--n) * var(--step));
+    height: var(--square);
+    background: repeating-linear-gradient(90deg, currentColor 0 var(--square), transparent var(--square) var(--step));
+    animation: board-fill 0.7s steps(20);
+}
+
+@keyframes board-fill {
+    from { clip-path: inset(0 100% 0 0); }
+    to   { clip-path: inset(0); }
+}
+
+.board-note {
+    font-size: 14px;
+    line-height: 24px;
+    color: var(--text-dim);
+}
+
+@media (max-width: 1080px) {
+    .board-bar {
+        --square: 4px;
+        --step: 6px;
+    }
+}
+
+/* The squares move below the name */
+@media (max-width: 800px) {
+    .board {
+        padding: 32px 24px 0;
+    }
+
+    .board-row {
+        grid-template-columns: 32px 1fr auto;
+        align-content: center;
+        gap: 8px;
+        height: 64px;
+    }
+
+    .board-bar {
+        grid-area: 2 / 2 / 3 / 4;
+    }
+
+    .board-date {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .board-bar {
+        animation: none;
+    }
+}

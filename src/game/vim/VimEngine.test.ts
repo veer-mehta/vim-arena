@@ -119,3 +119,83 @@ test('a cell far to the right is not confused with the next row', () => {
 	engine.buffer.setBackground(0, 4099, true);
 	expect(engine.isBackground(1, 3)).toBe(false);
 });
+
+describe('holding a movement key', () => {
+	const hold = (key: string, ms: number) => {
+		const engine = new VimEngine();
+		engine.handleKeyDown({ key } as KeyboardEvent);
+		for (let t = 0; t < ms; t += 10) engine.update(10);
+		return engine;
+	};
+
+	test('a tap moves one cell', () => expect(hold('l', 100).cursorCol).toBe(1));
+	test('holding for half a second moves many cells', () => expect(hold('l', 500).cursorCol).toBeGreaterThan(10));
+
+	test('the slow repeat of the keyboard is ignored', () => {
+		const engine = hold('l', 0);
+		engine.handleKeyDown({ key: 'l', repeat: true } as KeyboardEvent);
+		expect(engine.cursorCol).toBe(1);
+	});
+
+	test('releasing the key stops the cursor', () => {
+		const engine = hold('l', 500);
+		const col = engine.cursorCol;
+		engine.handleKeyUp({ key: 'l' } as KeyboardEvent);
+		engine.update(500);
+		expect(engine.cursorCol).toBe(col);
+	});
+
+	test('a held key used as an argument, as in fl, does not move the cursor', () => {
+		const engine = new VimEngine();
+		engine.handleKeyDown({ key: 'f' } as KeyboardEvent);
+		engine.handleKeyDown({ key: 'l' } as KeyboardEvent);
+		engine.update(500);
+		expect(engine.cursorCol).toBe(0);
+	});
+});
+
+describe('modifier keys', () => {
+	const type = (line: string, ...events: Array<Partial<KeyboardEvent>>) => {
+		const engine = new VimEngine();
+		engine.lines[0] = line;
+		for (const event of events) engine.handleKeyDown(event as KeyboardEvent);
+		return engine;
+	};
+	const shift = { key: 'Shift', shiftKey: true };
+
+	test('pressing Shift for $ does not cancel d', () => {
+		expect(type('abc def', { key: 'd' }, shift, { key: '$', shiftKey: true }).lines[0].trim()).toBe('');
+	});
+	test('pressing Shift for a capital letter does not cancel r', () => {
+		expect(type('abc', { key: 'r' }, shift, { key: 'X', shiftKey: true }).lines[0]).toBe('Xbc');
+	});
+	test('pressing Shift for G keeps the count', () => {
+		expect(type('', { key: '3' }, shift, { key: 'G', shiftKey: true }).cursorRow).toBe(2);
+	});
+	test('characters typed with AltGr are inserted', () => {
+		expect(type('', { key: 'i' }, { key: '[', ctrlKey: true, altKey: true }).lines[0]).toBe('[');
+	});
+	test('browser shortcuts do nothing', () => {
+		expect(type('abc', { key: 'x', ctrlKey: true }, { key: 'x', metaKey: true }).lines[0]).toBe('abc');
+	});
+	test('letting go of l while Shift is down still stops the cursor', () => {
+		const engine = type('', { key: 'l' }, shift);
+		engine.handleKeyUp({ key: 'L' } as KeyboardEvent);
+		engine.update(500);
+		expect(engine.cursorCol).toBe(1);
+	});
+});
+
+test('5gg goes to line 5, as 5G does', () => {
+	const engine = new VimEngine();
+	for (const key of ['5', 'g', 'g']) engine.handleKeyDown({ key } as KeyboardEvent);
+	expect(engine.cursorRow).toBe(4);
+});
+
+test(':q leaves the game, as :q! does', () => {
+	const engine = new VimEngine();
+	let quits = 0;
+	engine.onQuit = () => { quits++; };
+	for (const key of [':', 'q', 'Enter']) engine.handleKeyDown({ key } as KeyboardEvent);
+	expect(quits).toBe(1);
+});

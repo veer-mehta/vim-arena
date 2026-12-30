@@ -5,6 +5,7 @@ import { Enemy } from '../entities/Enemy';
 import { Projectile } from '../entities/Projectile';
 import { Tower } from '../entities/Tower';
 import { VimEngine } from '../vim/VimEngine';
+import { BackgroundTextSystem } from './BackgroundTextSystem';
 import { CombatSystem } from './CombatSystem';
 import { EnemySystem } from './EnemySystem';
 import { TowerSystem } from './TowerSystem';
@@ -16,12 +17,13 @@ const GUTTER = 80;
 function fakeScene(): Scene {
 	const shape = () => {
 		const s: Record<string, unknown> = { x: 0, y: 0, destroy() {} };
-		for (const m of ['setOrigin', 'setDepth', 'setColor', 'setPosition']) s[m] = () => s;
+		for (const m of ['setOrigin', 'setDepth', 'setColor', 'setPosition', 'setText', 'setStrokeStyle']) s[m] = () => s;
+		s.setAlpha = (alpha: number) => { s.alpha = alpha; return s; };
 		return s;
 	};
 	return {
 		add: { text: shape, rectangle: shape, circle: shape, line: shape },
-		tweens: { add() {} },
+		tweens: { add() {}, killTweensOf() {} },
 		time: { now: 0 },
 		cameras: { main: { shake() {} } },
 	} as unknown as Scene;
@@ -95,6 +97,33 @@ describe('energy', () => {
 	});
 });
 
+test.each([
+	['one column too wide', ['v', 'l', 'l', 'l', 'l', 'j', 'j', 'y'], 0],
+	['one row too high', ['k', 'v', 'l', 'l', 'j', 'j', 'j', 'y'], 1]
+])('copying a tower with a selection %s copies a working tower', (_name, select, rowsAbove) => {
+	const w = world(500);
+	w.vim.lines[4] = 'x'.repeat(60);
+	w.vim.lines[5] = w.vim.lines[5].padEnd(60, 'x');
+	w.vim.cursorRow = 5;
+	w.vim.cursorCol = 31; // the first column with something in it
+	w.press(...select);
+	w.vim.cursorRow = 40;
+	w.vim.cursorCol = 10;
+	w.press('P');
+	expect(towerAt(w.towers.activeTowers, 10, 40 + rowsAbove)?.type.name).toBe('Sniper Tower');
+	expect(w.state.towerCount).toBe(4);
+});
+
+test('a tower typed by hand works once its last row is typed', () => {
+	const w = world(500);
+	['  *  ', ' * * ', '* O *', ' * * ', '  *  '].forEach((line, i) => {
+		w.vim.cursorRow = 40 + i;
+		w.vim.cursorCol = 10;
+		w.press('i', ...line, 'Escape');
+	});
+	expect(towerAt(w.towers.activeTowers, 10, 40)?.type.name).toBe('Pulse Tower');
+});
+
 describe('overlapping towers', () => {
 	test.each([['one column right', 61, 5], ['one row up', 60, 4]])('pasting %s keeps the new tower protected', (_name, col, row) => {
 		const w = world(500);
@@ -149,4 +178,117 @@ test.each([0, 2_000, 100_000])('towers are attacked even when the view is %i px 
 		w.combat.update(16, w.enemies.activeEnemies);
 	}
 	expect(w.state.isGameOver).toBe(true);
+});
+
+describe('background text', () => {
+	const longestWord = 9; // "interface"
+
+	test('keeps appearing while the view moves right one column at a time', () => {
+		const vim = new VimEngine();
+		const background = new BackgroundTextSystem(vim);
+		background.ensureVisiblePopulated(0, 3, 100);
+		for (let col = 101; col < 900; col++) background.ensureVisiblePopulated(0, 3, col);
+		for (const line of vim.lines.slice(0, 4)) expect(line.slice(600, 890)).toMatch(/\w/);
+	});
+
+	test('never joins two words, however often it is extended', () => {
+		const vim = new VimEngine();
+		const background = new BackgroundTextSystem(vim);
+		for (let col = 50; col < 2000; col += 50) background.ensureVisiblePopulated(0, 9, col);
+		for (const line of vim.lines.slice(0, 10)) {
+			for (const word of line.trim().split(/\s+/)) expect(word.length).toBeLessThanOrEqual(longestWord);
+		}
+	});
+});
+
+test('an enemy hit again while flashing becomes fully visible afterwards', () => {
+	const w = world();
+	const enemy = w.enemyAt(5, 5, 9);
+	enemy.takeDamage(1);
+	const body = (enemy as unknown as { body: { alpha: number } }).body;
+	body.alpha = 0.4; // halfway through the first flash
+	enemy.takeDamage(1);
+	expect(body.alpha).toBe(1);
+});
+
+describe('pasted text that is not a tower', () => {
+	const paste = (text: string) => {
+		const w = world(500);
+		w.vim.lines[20] = text;
+		w.vim.cursorRow = 20;
+		w.press('v', '$', 'y', 'o', 'Escape', 'P');
+		return w;
+	};
+
+	test('is ordinary text, not something enemies attack', () => {
+		const w = paste('abc');
+		expect(w.vim.lines[21].trim()).toBe('abc');
+		expect(w.towers.activeTowers.length).toBe(3);
+	});
+
+	test('does not turn matching letters elsewhere into towers', () => {
+		const w = paste('s');
+		w.press('o', 'i', 's', 's', 's', 'Escape');
+		expect(w.towers.activeTowers.length).toBe(3);
+	});
+});
+
+test('a destroyed tower does not damage the cells of an overlapping one', () => {
+	const w = world(500);
+	w.vim.cursorRow = 40;
+	w.vim.cursorCol = 10;
+	w.press('"', 'p', 'P');
+	w.press('j', 'j', 'j', 'j', '"', 'p', 'P'); // the lowest star of one is the highest of the other
+	const [first, second] = [towerAt(w.towers.activeTowers, 10, 40)!, towerAt(w.towers.activeTowers, 10, 44)!];
+	w.towers.towerTakeDamage(first, 99);
+	second.type.pattern.forEach((line, r) => [...line].forEach((char, c) => {
+		if (char !== ' ') expect(w.vim.isBackground(second.row + r, second.col + c)).toBe(false);
+	}));
+});
+
+describe('attacks', () => {
+	const attack = (keys: string[], col: number, row: number, hp = 5) => {
+		const w = world(500);
+		w.vim.getViewport = () => ({ startCol: 0, endCol: 40, startRow: 0, endRow: 40 });
+		w.vim.lines[10] = 'q'.repeat(100);
+		w.vim.lines[11] = 'q'.repeat(100);
+		w.vim.cursorRow = 10;
+		const enemy = w.enemyAt(col, row, hp);
+		w.vim.buffer.setChar(row, col, ' ');
+		w.combat.update(0, [enemy]);
+		w.press(...keys);
+		return { ...w, enemy };
+	};
+
+	test('dj hits enemies anywhere on both rows', () => expect(attack(['d', 'j'], 30, 11).enemy.isDead).toBe(true));
+	test('dj leaves text outside the view alone, as dd does', () => {
+		expect(attack(['d', 'j'], 30, 11).vim.lines[10].trim()).toBe('q'.repeat(60));
+	});
+	test('deleting a selection costs as much as deleting the same letters with d', () => {
+		expect(500 - attack(['v', '9', 'l', 'd'], 30, 11).state.energy).toBe(10);
+	});
+	test('a selection that is too expensive stays', () => {
+		const w = world(5);
+		w.vim.lines[10] = 'q'.repeat(20);
+		w.vim.cursorRow = 10;
+		w.press('v', '9', 'l', 'd');
+		expect(w.vim.lines[10]).toBe('q'.repeat(20));
+		expect(w.state.energy).toBe(5);
+	});
+	test('deleting costs energy per character, blanks included', () => {
+		const w = world(500);
+		w.vim.lines[10] = 'ab      cd';
+		w.vim.cursorRow = 10;
+		w.press('d', 'w');
+		expect(500 - w.state.energy).toBe(8);
+	});
+	test('searching for an enemy outside the map keeps the cursor on the map', () => {
+		const w = world();
+		const enemy = w.enemyAt(-3, -2, 5);
+		enemy.setLabel('x');
+		w.combat.update(0, [enemy]);
+		w.press('/', 'x', 'Enter');
+		expect(enemy.isDead).toBe(true);
+		expect([w.vim.cursorRow, w.vim.cursorCol]).toEqual([0, 0]);
+	});
 });

@@ -96,6 +96,7 @@ html, body, #root {
     text-align: right;
     border-right: 1px solid var(--border);
     user-select: none;
+    overflow: hidden;
 }
 
 .vim-body {
@@ -144,9 +145,4 @@ html, body, #root {
 @keyframes blink {
     0%, 100% { opacity: 1; }
     50%      { opacity: 0; }
-}
-
-canvas {
-    image-rendering: pixelated;
-    image-rendering: crisp-edges;
 }

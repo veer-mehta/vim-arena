@@ -1,24 +1,66 @@
-import { Scene, GameObjects } from 'phaser';
+import { Scene, GameObjects, Tweens } from 'phaser';
 import { VimEngine } from '../vim/VimEngine';
 import { GameState } from '../GameState';
 import { EnemySystem } from '../systems/EnemySystem';
 import { TowerSystem } from '../systems/TowerSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { BackgroundTextSystem } from '../systems/BackgroundTextSystem';
-import { TutorialSystem } from '../systems/TutorialSystem';
+import { BonusSystem } from '../systems/BonusSystem';
+import { PANEL_HEIGHT as TUTORIAL_HEIGHT, TutorialSystem } from '../systems/TutorialSystem';
+import { addGridText, matchScreenResolution, measureCell, textStyle, viewSize } from '../text';
 import { THEMES } from '../../context/ThemeContext';
 import { apiFetch } from '../../api';
+import { count } from '../../format';
+import { getKillSquares } from '../killSquares';
+import { getTip } from '../tips';
+import { loadBestScore, saveBestScore } from '../bestScore';
+import { playSound, toggleMute } from '../sound';
 
-const FONT_HEIGHT = 20;
 const SCROLLOFF_ROWS = 5;
 const SCROLLOFF_COLS = 5;
-const HUD_HEIGHT = 30;
+const HUD_HEIGHT = 32;
+const MODE_WIDTH = 128;
 const PANEL_WIDTH = 320;
+const PANEL_PADDING = 16;
+// Copied text can be a whole row; the side panel shows only its start
+const PICTURE_CELLS = 5;
+const COMMAND_BAR_HEIGHT = 56;
 // Text is drawn in blocks this many columns wide, so most sideways moves need no redraw
-const RENDER_BLOCK_COLS = 20;
+const RENDER_BLOCK_COLS = 40;
+const BACKGROUND_TEXT_COLOR = '#23272e';
+const LINE_NUMBER_COLOR = '#3d434f';
+const TOO_EXPENSIVE_COLOR = '#555555';
 // Firefox opens its own search on / and '
 const BROWSER_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', '/', "'"];
 const SAVE_COMMAND = /^:(wq?)(?:\s+(.+))?$/;
+// Game over: a menu on the left and the results on the right, or below it on a narrow screen
+const COLUMN_WIDTH = 432;
+const COLUMN_GAP = 48;
+const RESULT_PADDING = 32;
+const MENU_ROW_HEIGHT = 40;
+const RESULT_ROW_HEIGHT = 26;
+const SQUARE_SIZE = 12;
+const SQUARE_STEP = 16;
+const SQUARES_PER_ROW = COLUMN_WIDTH / SQUARE_STEP;
+const MAX_SQUARES = SQUARES_PER_ROW * 6;
+const REVEAL_MS = 900;
+/** Keys the player was still pressing when the game ended must not choose anything. */
+const MENU_DELAY_MS = 800;
+const SQUARE_COLORS = { player: 0xe6b800, tower: 0xffffff, crash: 0xb32d2d };
+// A falling bass line, faster the more enemies there are; in semitones
+const MARCH = [0, -2, -4, -5];
+
+const KEYS = [
+	['hjkl', 'Move'],
+	['w b', 'Hit enemies'],
+	['dw', 'Delete word'],
+	['i', 'Type walls'],
+	['v y p', 'Copy, paste'],
+	['/a', 'Find enemy'],
+	[':ult', 'Destroy all'],
+	[':wq', 'Save, leave'],
+	[':q!', 'Leave']
+];
 
 export class Game extends Scene {
 	// --- Vim layer ---
@@ -28,10 +70,13 @@ export class Game extends Scene {
 	private visualRect!: GameObjects.Rectangle;
 	private rowTextsBg: Map<number, GameObjects.Text> = new Map();
 	private rowTextsFg: Map<number, GameObjects.Text> = new Map();
-	private fontWidth: number = 12;
+	private fontWidth: number = 16;
+	private fontHeight: number = 16;
 	private firstVisibleRow: number = 0;
 	private firstVisibleCol: number = 0;
-	private lineNumbers: GameObjects.Text[] = [];
+	private gutterBg!: GameObjects.Rectangle;
+	private lineNumbers!: GameObjects.Text;
+	private currentLineNumber!: GameObjects.Text;
 	private clipboardBg!: GameObjects.Rectangle;
 	private clipboardTitle!: GameObjects.Text;
 	private clipboardEntries: GameObjects.Text[] = [];
@@ -39,6 +84,11 @@ export class Game extends Scene {
 	private towerSystem!: TowerSystem;
 	private combatSystem!: CombatSystem;
 	private gameState!: GameState;
+	private bonusSystem!: BonusSystem;
+	private banner!: GameObjects.Text;
+	private comboText!: GameObjects.Text;
+	private marchTimer: number = 0;
+	private marchStep: number = 0;
 	private backgroundSystem!: BackgroundTextSystem;
 	private tutorialSystem?: TutorialSystem;
 	// --- Game Over Overlay ---
@@ -47,159 +97,130 @@ export class Game extends Scene {
 	private gameOverCmdLine!: GameObjects.Text;
 	private gameOverCmdCursor!: GameObjects.Rectangle;
 	private gameOverCmdBg!: GameObjects.Rectangle;
-	private gameOverCmdBorder!: GameObjects.Rectangle;
 	private gameOverStatusText!: GameObjects.Text;
 	private cursorBlinkTimer: number = 0;
 	private cursorVisible: boolean = true;
+	private hudBg!: GameObjects.Rectangle;
 	private hudMessageText!: GameObjects.Text;
 	private hudLives!: GameObjects.Text;
 	private hudScore!: GameObjects.Text;
-	private hudTime!: GameObjects.Text;
+	private hudWave!: GameObjects.Text;
 	private hudEnergy!: GameObjects.Text;
 	private hudEnergyBg!: GameObjects.Rectangle;
 	private hudModeBg!: GameObjects.Rectangle;
 	private hudModeText!: GameObjects.Text;
-	private hudFilenameText!: GameObjects.Text;
-	private hudPosText!: GameObjects.Text;
 	private gameAreaStartX: number = 0;
-	private registersUIDirty: boolean = true;
-	private commandEntries: GameObjects.Text[] = [];
-
-	// --- Tower event log ---
-	private towerLog: Array<{ ts: number; kind: 'create' | 'destroy' | 'edit'; name: string; col: number; row: number }> = [];
-	private readonly MAX_TOWER_LOG = 40;
+	private textDirty: boolean = true;
+	private shownRegisters: string = '';
+	/** The heading, the keys and what they do. */
+	private keyList: GameObjects.Text[] = [];
 
 	constructor() { super('Game'); }
 
-
 	private gameOverCommand: string = '';
+	private bestScoreText: string = '';
+	private menuRows: Array<{ command: string; bar: GameObjects.Rectangle; texts: Array<{ text: GameObjects.Text; color: string }> }> = [];
+	private menuIndex: number = 0;
+	private gameOverAt: number = 0;
+	private revealTween?: Tweens.Tween;
 	private isSaving: boolean = false;
-
-	// --- Objects that follow the screen edges when the window is resized ---
-	private screenSize = { width: 0, height: 0 };
-	private stickRight: Array<GameObjects.Text | GameObjects.Rectangle> = [];
-	private stickBottom: Array<GameObjects.Text | GameObjects.Rectangle> = [];
-	private stretchX: GameObjects.Rectangle[] = [];
-	private stretchY: GameObjects.Rectangle[] = [];
 
 	/** Phaser reuses this object on restart, so everything a finished game left behind must be cleared. */
 	init() {
 		this.rowTextsBg.clear();
 		this.rowTextsFg.clear();
-		this.lineNumbers = [];
 		this.clipboardEntries = [];
-		this.commandEntries = [];
-		this.towerLog = [];
 		this.firstVisibleRow = 0;
 		this.firstVisibleCol = 0;
+		this.shownRegisters = '';
 		this.gameOverCommand = '';
+		this.menuIndex = 0;
 		this.isSaving = false;
 		this.tutorialSystem = undefined;
-		this.stickRight = [];
-		this.stickBottom = [];
-		this.stretchX = [];
-		this.stretchY = [];
 	}
 
 	create() {
 		const T = THEMES.minimal;
 
-		const cam = this.cameras.main;
-		cam.setBackgroundColor(T.bg);
-		cam.setBounds(0, 0, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+		matchScreenResolution(this);
+		this.cameras.main.setBackgroundColor(T.bg);
 
-		// --- Measure font (GamePage has loaded it before starting the game) ---
 		this.engine = new VimEngine();
-		const sample = this.add.text(0, 0, 'X'.repeat(50), { fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, resolution: 3 });
-		this.fontWidth = sample.width / 50;
-		sample.destroy();
+		const cell = measureCell(this);
+		this.fontWidth = cell.width;
+		this.fontHeight = cell.height;
 
 		this.gameAreaStartX = 80;
 
-		// --- Clipboard Panel (fills right area) ---
-		const clipboardX = cam.width - PANEL_WIDTH;
-		this.clipboardBg = this.add.rectangle(clipboardX, 0, PANEL_WIDTH, cam.height, T.phaserBgAlt);
-		this.clipboardBg.setOrigin(0, 0).setScrollFactor(0).setDepth(41);
-
-		// Add left border to clipboard
-		const clipboardBorder = this.add.rectangle(clipboardX, 0, 1, cam.height, T.phaserBorder).setOrigin(0, 0).setDepth(42).setScrollFactor(0);
-
-		this.clipboardTitle = this.add.text(clipboardX + 20, 24, 'REGISTERS', {
-			fontFamily: '"Press Start 2P", monospace', fontSize: '12px', color: T.phaserText, resolution: 3
-		});
-		this.clipboardTitle.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-
-
+		// --- Side panel ---
+		this.clipboardBg = this.addBar(T.phaserBgPanel, 41);
+		this.clipboardTitle = this.addPanelText('TOWERS', T.phaserTextDim);
+		this.keyList = [
+			this.addPanelText('KEYS', T.phaserTextDim),
+			this.addPanelText(KEYS.map(([key]) => key), T.phaserWarning).setLineSpacing(4),
+			this.addPanelText(KEYS.map(([, meaning]) => meaning), T.phaserText).setLineSpacing(4)
+		];
 
 		// --- Cursor ---
-		this.cursorRect = this.add.rectangle(0, 0, this.fontWidth, FONT_HEIGHT, T.phaserCursor, 1.0);
+		this.cursorRect = this.add.rectangle(0, 0, this.fontWidth, this.fontHeight, T.phaserCursor, 1.0);
 		this.cursorRect.setOrigin(0, 0).setDepth(10);
-		this.cursorCharText = this.add.text(0, 0, '', { fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, color: T.bg, resolution: 3 });
-		this.cursorCharText.setOrigin(0, 0).setDepth(11);
+		this.cursorCharText = addGridText(this, 0, 0, '', T.bg, this.fontHeight).setDepth(11);
 
 		// --- Visual Mode Highlight ---
 		this.visualRect = this.add.rectangle(0, 0, 0, 0, T.phaserVisual, 0.3);
 		this.visualRect.setOrigin(0, 0).setDepth(9).setVisible(false);
 
 		// --- Line numbers ---
-		this.addLineNumbers();
+		this.gutterBg = this.addBar(T.phaserBg, 49);
+		this.lineNumbers = addGridText(this, this.gameAreaStartX - this.fontWidth, 0, '0', LINE_NUMBER_COLOR, this.fontHeight);
+		this.lineNumbers.setOrigin(1, 0).setAlign('right').setScrollFactor(0, 1).setDepth(50);
+		this.lineNumbers.setLineSpacing(this.fontHeight - this.lineNumbers.height);
+		this.currentLineNumber = addGridText(this, this.lineNumbers.x, 0, '', T.phaserText, this.fontHeight);
+		this.currentLineNumber.setOrigin(1, 0).setScrollFactor(0, 1).setDepth(50);
 
 		// --- Initialize systems ---
+		const isTutorial = this.registry.get('mode') === 'tutorial';
 		this.gameState = new GameState();
-		this.enemySystem = new EnemySystem(this, this.gameState, this.gameAreaStartX, this.fontWidth, FONT_HEIGHT);
+		this.gameState.canLose = !isTutorial;
+		this.enemySystem = new EnemySystem(this, this.gameState, this.gameAreaStartX, this.fontWidth, this.fontHeight);
 		// Calculate game area columns to center towers
-		const gameAreaWidth = cam.width - PANEL_WIDTH;
-		const gameAreaCols = Math.floor(gameAreaWidth / this.fontWidth);
+		const gameAreaCols = this.getVisibleCols();
 		const centerCol = Math.floor(gameAreaCols / 2);
 
-		this.towerSystem = new TowerSystem(this, this.engine, this.gameAreaStartX, this.fontWidth, FONT_HEIGHT, this.gameState, centerCol);
+		this.towerSystem = new TowerSystem(this, this.engine, this.gameAreaStartX, this.fontWidth, this.fontHeight, this.gameState, centerCol, isTutorial ? [] : undefined);
 		this.combatSystem = new CombatSystem(this, this.gameState, this.towerSystem);
 		this.enemySystem.setTowerProvider(() => this.towerSystem.activeTowers);
+		this.bonusSystem = new BonusSystem(this, this.engine, this.gameState, this.gameAreaStartX, this.fontWidth, this.fontHeight);
 
 		this.backgroundSystem = new BackgroundTextSystem(this.engine);
 		this.backgroundSystem.isCellProtected = (c, r) => this.towerSystem.isPartOfTower(c, r);
 
-		const visibleRowsOnLoad = Math.floor(cam.height / FONT_HEIGHT);
-		this.backgroundSystem.populate(Math.max(30, visibleRowsOnLoad + 10), gameAreaCols + 200);
-
-		// --- Tower event log ---
-		this.towerSystem.onTowerCreated = (name, col, row) => {
-			if (this.towerLog.length >= this.MAX_TOWER_LOG) this.towerLog.shift();
-			this.towerLog.push({ ts: this.gameState.elapsedSeconds, kind: 'create', name, col, row });
+		this.towerSystem.onTowerCreated = () => {
+			this.gameState.towersBuilt += 1;
+			playSound('build');
 		};
-		this.towerSystem.onTowerDestroyed = (_col, _row, name) => {
-			if (this.towerLog.length >= this.MAX_TOWER_LOG) this.towerLog.shift();
-			this.towerLog.push({ ts: this.gameState.elapsedSeconds, kind: 'destroy', name: name ?? 'Tower', col: _col, row: _row });
-		};
-		this.towerSystem.onTowerDeletedByEdit = (name, col, row) => {
-			if (this.towerLog.length >= this.MAX_TOWER_LOG) this.towerLog.shift();
-			this.towerLog.push({ ts: this.gameState.elapsedSeconds, kind: 'edit', name, col, row });
-		};
+		this.towerSystem.onTowerDestroyed = () => { this.gameState.towersLost += 1; };
+		this.towerSystem.onTowerDeletedByEdit = () => { this.gameState.towersLost += 1; };
 		this.towerSystem.onPasteFailed = () => {
 			this.flashEnergyHUD();
 		};
 
 		// --- Vim engine events ---
 		this.engine.getViewport = () => {
-			const cam = this.cameras.main;
-			const gameAreaWidth = cam.width - this.gameAreaStartX - PANEL_WIDTH;
-			const visibleCols = Math.floor(gameAreaWidth / this.fontWidth);
-			const visibleRows = Math.floor(cam.height / FONT_HEIGHT);
-			const firstRow = Math.floor(cam.scrollY / FONT_HEIGHT);
 			return {
 				startCol: this.firstVisibleCol,
-				endCol: this.firstVisibleCol + visibleCols,
-				startRow: firstRow,
-				endRow: firstRow + visibleRows
+				endCol: this.firstVisibleCol + this.getVisibleCols(),
+				startRow: this.firstVisibleRow,
+				endRow: this.firstVisibleRow + this.getVisibleRows()
 			};
 		};
 		this.engine.onCursorMoved = () => this.updateCursorPosition();
 		this.engine.onRenderAll = () => {
-			this.renderText();
+			this.textDirty = true;
 			this.towerSystem.scanAll();
 		};
 		this.engine.onRenderRow = (row: number) => {
-			this.renderText();
+			this.textDirty = true;
 			this.towerSystem.scanRow(row);
 		};
 
@@ -209,8 +230,36 @@ export class Game extends Scene {
 			return false;
 		};
 
+		// --- Waves and rewards ---
+		this.banner = this.add.text(0, 0, '', {
+			...textStyle(24, T.phaserText), align: 'center', lineSpacing: 12, backgroundColor: T.bg, padding: { x: 24, y: 16 }
+		}).setOrigin(0.5, 1).setDepth(40).setScrollFactor(0).setAlpha(0);
+		this.comboText = addGridText(this, 0, 0, '', T.phaserWarning, this.fontHeight).setDepth(31);
+		this.enemySystem.onWaveStart = (wave, boss) => {
+			this.showBanner(boss ? `Wave ${wave}\n${boss}` : `Wave ${wave}`, boss ? '#e04a3f' : T.phaserText);
+			playSound(boss ? 'boss' : 'wave');
+		};
+		this.enemySystem.onWaveCleared = (wave, energy) => {
+			this.showBanner(`Wave ${wave} cleared\nTowers repaired\n+${energy} energy`, T.phaserWarning);
+			playSound('cleared');
+		};
+		this.gameState.onKill = source => {
+			if (source !== 'player') {
+				playSound('kill');
+				return;
+			}
+			const { combo } = this.gameState;
+			// Higher with every kill, for up to two octaves
+			playSound('strike', Math.min(24, combo * 2));
+			if (combo >= 3) this.showCombo(combo);
+		};
+
 		// --- Game state events ---
-		this.gameState.onGameOver = () => this.showGameOver();
+		this.gameState.onGameOver = () => {
+			playSound('gameOver');
+			this.updateBestScore();
+			this.showGameOver(true);
+		};
 
 		this.engine.onQuit = () => this.quitToDashboard();
 		this.engine.onSaveQuit = name => this.endGameAndSave(name);
@@ -224,7 +273,9 @@ export class Game extends Scene {
 
 		this.engine.onUltimate = () => {
 			if (this.gameState.tryUltimate()) {
-				const rect = this.add.rectangle(0, 0, this.cameras.main.width, this.cameras.main.height, 0xffffff, 0.8);
+				playSound('ultimate');
+				const { width, height } = viewSize(this.cameras.main);
+				const rect = this.add.rectangle(0, 0, width, height, 0xffffff, 0.4);
 				rect.setOrigin(0, 0).setDepth(400).setScrollFactor(0);
 				this.tweens.add({
 					targets: rect,
@@ -234,89 +285,53 @@ export class Game extends Scene {
 				});
 
 				for (const enemy of this.enemySystem.activeEnemies) {
-					if (!enemy.isDead && enemy.takeDamage(100)) this.gameState.addKill();
+					if (!enemy.isDead && enemy.takeDamage(100)) this.gameState.addKill('ultimate');
 				}
 			}
 		};
 
 		// --- HUD and Overlays ---
-		const hudY = cam.height;
-		const hudBg = this.add.rectangle(0, hudY, cam.width, HUD_HEIGHT + 10, T.phaserBgAlt).setOrigin(0, 1).setDepth(100).setScrollFactor(0);
-		const hudBorder = this.add.rectangle(0, hudY - HUD_HEIGHT, cam.width, 2, T.phaserBorder).setOrigin(0, 0).setDepth(102).setScrollFactor(0);
+		const addHudText = (originX: number, color: string) =>
+			this.add.text(0, 0, '', textStyle(16, color)).setOrigin(originX, 0.5).setDepth(101).setScrollFactor(0);
 
-		// 1 & 2: Vim Position and Status (Far Left)
-		this.hudModeBg = this.add.rectangle(0, hudY, 110, HUD_HEIGHT, T.phaserAccentNum).setOrigin(0, 1).setDepth(101).setScrollFactor(0);
-		this.hudModeText = this.add.text(55, hudY - HUD_HEIGHT / 2, 'NORMAL', { fontFamily: '"Press Start 2P", monospace', fontSize: '9px', color: '#0d1117', resolution: 3 }).setOrigin(0.5, 0.5).setDepth(102).setScrollFactor(0);
-		this.hudPosText = this.add.text(175, hudY - HUD_HEIGHT / 2, '[1,1]', { fontFamily: '"Press Start 2P", monospace', fontSize: '9px', color: T.phaserTextDim, resolution: 3 }).setOrigin(0, 0.5).setDepth(101).setScrollFactor(0);
-		this.hudMessageText = this.add.text(280, hudY - HUD_HEIGHT / 2, '', { fontFamily: '"Press Start 2P", monospace', fontSize: '9px', color: T.phaserText, resolution: 3 }).setOrigin(0, 0.5).setDepth(101).setScrollFactor(0);
+		this.hudBg = this.addBar(T.phaserBgPanel, 100);
+		this.hudModeBg = this.addBar(T.phaserAccentNum, 100);
+		this.hudModeText = addHudText(0.5, T.bg);
+		this.hudMessageText = addHudText(0, T.phaserText);
+		this.hudScore = addHudText(1, T.phaserText);
+		this.hudLives = addHudText(1, T.phaserText);
+		this.hudEnergyBg = this.addBar(T.phaserSuccessNum, 100).setVisible(false);
+		this.hudEnergy = addHudText(1, T.phaserSuccess);
+		this.hudWave = addHudText(1, T.phaserTextDim);
 
-		this.hudTime = this.add.text(cam.width - 570, hudY - HUD_HEIGHT / 2, '', { fontFamily: '"Press Start 2P", monospace', fontSize: '9px', resolution: 3, color: T.phaserWarning }).setOrigin(0, 0.5).setDepth(101).setScrollFactor(0);
-
-		// Right Section (Resources & Performance - Right Justified to screen edge)
-		// Kills (Far Right)
-		this.hudScore = this.add.text(cam.width - 20, hudY - HUD_HEIGHT / 2, '', { fontFamily: '"Press Start 2P", monospace', fontSize: '9px', resolution: 3, color: T.phaserDanger }).setOrigin(1, 0.5).setDepth(101).setScrollFactor(0);
-
-		// Towers (Left of Kills)
-		this.hudLives = this.add.text(cam.width - 160, hudY - HUD_HEIGHT / 2, '', { fontFamily: '"Press Start 2P", monospace', fontSize: '9px', resolution: 3, color: T.phaserDanger }).setOrigin(1, 0.5).setDepth(101).setScrollFactor(0);
-
-		// Energy (Left of Towers)
-		this.hudEnergyBg = this.add.rectangle(cam.width - 360, hudY, 120, HUD_HEIGHT, 0x000000, 0).setOrigin(1, 1).setDepth(100).setScrollFactor(0);
-		this.hudEnergy = this.add.text(cam.width - 360 - 10, hudY - HUD_HEIGHT / 2, '', { fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: T.phaserSuccess, resolution: 3 }).setOrigin(1, 0.5).setDepth(101).setScrollFactor(0);
-
-		this.engine.onStatusUpdate = (leftStatus: string, rightStatus: string) => {
-			const isCommand = leftStatus.startsWith(':') || leftStatus.startsWith('/');
-			const isInsert = leftStatus.includes('INSERT');
-			const isVisual = leftStatus.includes('VISUAL');
-
-			let modeName = 'NORMAL';
-			let color = T.phaserAccentNum;
-
-			if (isCommand) { modeName = 'COMMAND'; color = T.phaserWarningNum; }
-			else if (isInsert) { modeName = 'INSERT'; color = T.phaserSuccessNum; }
-			else if (isVisual) { modeName = 'VISUAL'; color = 0xb48ead; }
-
-			this.hudModeBg.setFillStyle(color);
-			this.hudModeText.setText(modeName);
-			this.hudPosText.setText(`[${rightStatus}]`);
-			this.hudMessageText.setText(leftStatus);
+		const showMessage = (message: string) => { this.hudMessageText.setText(message); };
+		const MODE_COLORS = { NORMAL: T.phaserAccentNum, INSERT: T.phaserSuccessNum, VISUAL: 0xb48ead, COMMAND: T.phaserWarningNum };
+		this.engine.onUnknownCommand = command => {
+			if (command === ':mute') showMessage(toggleMute() ? 'Sound off' : 'Sound on');
+			else showMessage(`No command ${command}`);
+		};
+		this.engine.onStatusUpdate = status => {
+			this.hudModeBg.setFillStyle(MODE_COLORS[this.engine.mode]);
+			this.hudModeText.setText(this.engine.mode);
+			showMessage(status);
 		};
 
 		// Game over overlay (created but populated in showGameOver)
-		this.gameOverOverlay = this.add.rectangle(0, 0, cam.width, cam.height, 0x0d1117, 0.96)
-			.setOrigin(0, 0).setDepth(300).setScrollFactor(0).setVisible(false);
+		this.gameOverOverlay = this.addBar(T.phaserBg, 300).setAlpha(0.85).setVisible(false);
 
 		// Container holds all game-over UI so it can be hidden/shown cleanly
 		this.gameOverContainer = this.add.container(0, 0).setDepth(301).setScrollFactor(0).setVisible(false);
 
 		// Command line at the bottom — a vim-style bar
-		const cmdBarY = cam.height - 56;
-		this.gameOverCmdBg = this.add.rectangle(0, cmdBarY, cam.width, 56, 0x161b22)
-			.setOrigin(0, 0).setDepth(310).setScrollFactor(0).setVisible(false);
-
-		// Top border of command bar (hidden until game over)
-		this.gameOverCmdBorder = this.add.rectangle(0, cmdBarY, cam.width, 1, T.phaserSuccessNum)
-			.setOrigin(0, 0).setDepth(311).setScrollFactor(0).setVisible(false);
-
-		this.gameOverCmdLine = this.add.text(16, cmdBarY + 28, '', {
-			fontFamily: '"Press Start 2P", monospace', fontSize: '18px', color: '#d8dee9', resolution: 3
-		}).setOrigin(0, 0.5).setDepth(312).setScrollFactor(0).setVisible(false);
-
-		this.gameOverCmdCursor = this.add.rectangle(18, cmdBarY + 28, 12, 22, 0xffffff)
+		const addCommandText = (originX: number, color: string) =>
+			this.add.text(0, 0, '', textStyle(16, color)).setOrigin(originX, 0.5).setDepth(312).setScrollFactor(0).setVisible(false);
+		this.gameOverCmdBg = this.addBar(T.phaserBgPanel, 310).setVisible(false);
+		this.gameOverCmdLine = addCommandText(0, T.phaserText);
+		this.gameOverCmdCursor = this.add.rectangle(0, 0, 16, 16, T.phaserCursor)
 			.setOrigin(0, 0.5).setDepth(313).setScrollFactor(0).setVisible(false);
+		this.gameOverStatusText = addCommandText(1, T.phaserTextDim);
 
-		this.gameOverStatusText = this.add.text(cam.width - 16, cmdBarY + 28, '', {
-			fontFamily: '"Press Start 2P", monospace', fontSize: '10px', color: '#888888', resolution: 3
-		}).setOrigin(1, 0.5).setDepth(312).setScrollFactor(0).setVisible(false);
-
-		this.stickRight.push(this.clipboardBg, clipboardBorder, this.clipboardTitle, this.hudTime, this.hudScore, this.hudLives, this.hudEnergyBg, this.hudEnergy, this.gameOverStatusText);
-		this.stickBottom.push(
-			hudBg, hudBorder, this.hudModeBg, this.hudModeText, this.hudPosText, this.hudMessageText,
-			this.hudTime, this.hudScore, this.hudLives, this.hudEnergyBg, this.hudEnergy,
-			this.gameOverCmdBg, this.gameOverCmdBorder, this.gameOverCmdLine, this.gameOverCmdCursor, this.gameOverStatusText
-		);
-		this.stretchX.push(hudBg, hudBorder, this.gameOverOverlay, this.gameOverCmdBg, this.gameOverCmdBorder);
-		this.stretchY.push(this.clipboardBg, clipboardBorder, this.gameOverOverlay);
-		this.screenSize = { width: cam.width, height: cam.height };
+		showMessage(':mute sound on/off');
 
 		const releaseKeys = () => this.engine.releaseKeys();
 		this.scale.on('resize', this.handleResize, this);
@@ -327,41 +342,28 @@ export class Game extends Scene {
 		});
 
 		// Last, because the tutorial wraps the engine callbacks set above
-		if (this.registry.get('mode') === 'tutorial') {
-			this.tutorialSystem = new TutorialSystem(this, this.engine);
+		if (isTutorial) {
 			this.enemySystem.spawnEnabled = false;
-			this.gameState.energy = 9999;
+			this.bonusSystem.spawnEnabled = false;
+			this.tutorialSystem = new TutorialSystem(this, {
+				engine: this.engine, state: this.gameState, enemies: this.enemySystem, towers: this.towerSystem, bonus: this.bonusSystem,
+				cellWidth: this.fontWidth, cellHeight: this.fontHeight, gutterWidth: this.gameAreaStartX,
+				getPlayArea: () => this.getPlayArea(), onFinish: () => this.startRealGame()
+			});
 		}
 
+		// After the tutorial, whose panel moves the banner up
+		this.layout();
+
 		// --- Input ---
-		this.input.keyboard?.on('keydown', (event: KeyboardEvent) => {
+		// Not through Phaser: it repeats earlier keys when several arrive within one frame
+		const listeners = new AbortController();
+		this.events.once('shutdown', () => listeners.abort());
+		this.events.once('destroy', () => listeners.abort());
+		window.addEventListener('keydown', event => {
 			if (this.isSaving) return;
 			if (this.gameState.isGameOver) {
-				if (event.key === 'Enter') {
-					const save = SAVE_COMMAND.exec(this.gameOverCommand.trimEnd());
-					if (save) {
-						this.saveScore(save[1] === 'wq', save[2]);
-					} else if (this.gameOverCommand === ':q' || this.gameOverCommand === ':q!') {
-						this.quitToDashboard();
-					} else {
-						// Unknown command — flash red
-						this.gameOverCmdLine.setColor('#bf616a');
-						this.time.delayedCall(400, () => this.gameOverCmdLine.setColor('#d8dee9'));
-					}
-					return;
-				}
-				if (event.key === 'Escape') {
-					this.gameOverCommand = '';
-				} else if (event.key === 'Backspace') {
-					this.gameOverCommand = this.gameOverCommand.slice(0, -1);
-				} else if (event.key.length === 1) {
-					if (event.key === ':' && this.gameOverCommand === '') {
-						this.gameOverCommand = ':';
-					} else if (this.gameOverCommand.startsWith(':') || event.key === ':') {
-						this.gameOverCommand += event.key;
-					}
-				}
-				this.updateGameOverCmdLine();
+				this.handleGameOverKey(event);
 				return;
 			}
 
@@ -369,18 +371,67 @@ export class Game extends Scene {
 			if (BROWSER_KEYS.includes(event.key)) {
 				event.preventDefault();
 			}
+			this.tutorialSystem?.handleKeyDown(event);
 			this.engine.handleKeyDown(event);
-			this.registersUIDirty = true;
-		});
+		}, { signal: listeners.signal });
 
-		this.input.keyboard?.on('keyup', (event: KeyboardEvent) => {
-			this.engine.handleKeyUp(event);
-		});
+		window.addEventListener('keyup', event => this.engine.handleKeyUp(event), { signal: listeners.signal });
 
 		// Initialize display
-		this.renderText();
-		this.registersUIDirty = true;
 		this.engine.triggerCursorMoved();
+	}
+
+	private handleGameOverKey(event: KeyboardEvent): void {
+		const { key } = event;
+		const isMenuKey = this.gameOverCommand === '';
+		if (isMenuKey && key !== ':') {
+			const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[key];
+			if (this.time.now - this.gameOverAt < MENU_DELAY_MS) return;
+			if (step) this.selectMenuRow((this.menuIndex + step + this.menuRows.length) % this.menuRows.length);
+			else if (key === 'Enter') this.chooseMenuRow();
+			return;
+		}
+
+		if (key === 'Enter') {
+			this.runGameOverCommand();
+			return;
+		}
+		if (key === 'Escape') this.gameOverCommand = '';
+		else if (key === 'Backspace') this.gameOverCommand = this.gameOverCommand.slice(0, -1);
+		else if (key.length === 1) this.gameOverCommand += key;
+		this.updateGameOverCmdLine();
+	}
+
+	private runGameOverCommand(): void {
+		const save = SAVE_COMMAND.exec(this.gameOverCommand.trimEnd());
+		if (save) {
+			this.saveScore(save[1] === 'wq', save[2]);
+		} else if (this.gameOverCommand === ':q' || this.gameOverCommand === ':q!') {
+			this.quitToDashboard();
+		} else if (this.gameOverCommand === ':e!') {
+			this.scene.restart();
+		} else {
+			// Unknown command — flash red
+			this.gameOverCmdLine.setColor(THEMES.minimal.phaserDanger);
+			this.time.delayedCall(400, () => this.gameOverCmdLine.setColor(THEMES.minimal.phaserText));
+		}
+	}
+
+	private selectMenuRow(index: number): void {
+		this.menuIndex = index;
+		this.menuRows.forEach(({ bar, texts }, i) => {
+			bar.setFillStyle(i === index ? THEMES.minimal.phaserCursor : THEMES.minimal.phaserBg);
+			for (const { text, color } of texts) text.setColor(i === index ? THEMES.minimal.bg : color);
+		});
+	}
+
+	/** A guest still has to type a name, so saving only starts the command. */
+	private chooseMenuRow(): void {
+		const { command } = this.menuRows[this.menuIndex];
+		const needsName = command.endsWith(' name');
+		this.gameOverCommand = needsName ? command.slice(0, -'name'.length) : command;
+		this.updateGameOverCmdLine();
+		if (!needsName) this.runGameOverCommand();
 	}
 
 	private updateGameOverCmdLine() {
@@ -388,45 +439,29 @@ export class Game extends Scene {
 		const cmd = this.gameOverCommand;
 		this.gameOverCmdLine.setText(cmd || '');
 
-		const isGuest = !(window as any).googlePlayerName;
-
-		// Color hint based on command
-		if (cmd.startsWith(':w')) {
-			this.gameOverCmdLine.setColor(T.phaserSuccess);
-			if (cmd.startsWith(':wq')) {
-				if (isGuest && cmd.trim() === ':wq') {
-					this.gameOverStatusText.setText(':wq <name>  →  save & quit');
-				} else {
-					this.gameOverStatusText.setText(':wq  →  save & quit');
-				}
-			} else {
-				if (isGuest && cmd.trim() === ':w') {
-					this.gameOverStatusText.setText(':w <name>   →  save & restart');
-				} else {
-					this.gameOverStatusText.setText(':w    →  save & restart');
-				}
-			}
-		} else if (cmd.startsWith(':q')) {
-			this.gameOverCmdLine.setColor(T.phaserDanger);
-			this.gameOverStatusText.setText(':q!   →  quit without saving');
-		} else {
-			this.gameOverCmdLine.setColor('#d8dee9');
-			if (isGuest) {
-				this.gameOverStatusText.setText('type :w <name> to save or :q to quit');
-			} else {
-				this.gameOverStatusText.setText('type :w to save or :q to quit');
-			}
+		const save = SAVE_COMMAND.exec(cmd.trimEnd());
+		let hint = cmd ? 'Type a command + Enter' : 'j/k and Enter';
+		if (cmd === ':w ' || cmd === ':wq ') hint = 'Type a name + Enter';
+		else if (save) {
+			const name = save[2] ? ` as ${this.getSaveName(save[2])}` : '';
+			hint = `Enter: save${name}, ${save[1] === 'wq' ? 'leave' : 'play again'}`;
 		}
+		else if (cmd === ':e!') hint = 'Enter: play again, no save';
+		else if (cmd === ':q' || cmd === ':q!') hint = 'Enter: leave, no save';
+		this.gameOverCmdLine.setColor(hint.startsWith('Enter') ? T.phaserWarning : T.phaserText);
+		this.gameOverStatusText.setText(hint);
 
-		// Reposition cursor after text
-		const cam = this.cameras.main;
-		const cmdBarY = cam.height - 56;
-		const textWidth = this.gameOverCmdLine.width;
-		this.gameOverCmdCursor.x = 16 + textWidth + 2;
-		this.gameOverCmdCursor.y = cmdBarY + 28;
+		this.gameOverCmdCursor.x = this.gameOverCmdLine.x + this.gameOverCmdLine.width;
 	}
 
 	update(_time: number, delta: number) {
+		if (!this.gameState.isGameOver) this.engine.update(delta);
+		// Drawn here, so several changes in one frame cost one redraw
+		if (this.textDirty) {
+			this.textDirty = false;
+			this.renderText();
+		}
+
 		if (this.gameState.isGameOver) {
 			// Blink cursor
 			this.cursorBlinkTimer += delta;
@@ -441,48 +476,119 @@ export class Game extends Scene {
 		const cam = this.cameras.main;
 		const scrollX = cam.scrollX;
 		const scrollY = cam.scrollY;
-		const vpW = cam.width;
-		const vpH = cam.height;
+		const { width: vpW, height: vpH } = viewSize(cam);
 
 		this.gameState.update(delta);
 		this.enemySystem.update(delta, scrollX, scrollY, vpW, vpH);
 		this.towerSystem.update(delta);
 		this.combatSystem.update(delta, this.enemySystem.activeEnemies);
 
-		if (this.registersUIDirty) {
-			this.registersUIDirty = false;
-			this.updateRegistersUI();
-		}
+		this.bonusSystem.update(delta);
+		this.playMarch(delta);
 
+		this.updateRegistersUI();
+		this.tutorialSystem?.update(delta);
 		this.updateHUD();
 		this.updateGutterLineNumbers();
+	}
+
+	private getVisibleCols(): number {
+		const width = viewSize(this.cameras.main).width - this.gameAreaStartX - PANEL_WIDTH;
+		return Math.max(1, Math.floor(width / this.fontWidth));
+	}
+
+	private getVisibleRows(): number {
+		return Math.max(1, Math.floor((viewSize(this.cameras.main).height - HUD_HEIGHT) / this.fontHeight));
+	}
+
+	/** The arena ends on a whole cell; the side panel and the status bar take what is left, so no letter is cut. */
+	private getPlayArea(): { right: number; bottom: number } {
+		return {
+			right: this.gameAreaStartX + this.getVisibleCols() * this.fontWidth,
+			bottom: this.getVisibleRows() * this.fontHeight
+		};
+	}
+
+	/** A plain rectangle that stays in place; `layout` gives it its position and size. */
+	private addBar(color: number, depth: number): GameObjects.Rectangle {
+		return this.add.rectangle(0, 0, 1, 1, color).setOrigin(0, 0).setDepth(depth).setScrollFactor(0);
+	}
+
+	/** Places everything that depends on the screen size. */
+	private layout(): void {
+		const { width, height } = viewSize(this.cameras.main);
+		const { right, bottom } = this.getPlayArea();
+
+		this.gutterBg.setSize(this.gameAreaStartX, height);
+		this.clipboardBg.setPosition(right, 0).setSize(width - right, height);
+		this.clipboardTitle.setPosition(right + PANEL_PADDING, 20);
+
+		const barHeight = height - bottom;
+		const textY = bottom + barHeight / 2;
+		this.banner.setPosition((this.gameAreaStartX + right) / 2, bottom - 24 - (this.tutorialSystem ? TUTORIAL_HEIGHT : 0));
+		this.hudBg.setPosition(0, bottom).setSize(width, barHeight);
+		this.hudModeBg.setPosition(0, bottom).setSize(MODE_WIDTH, barHeight);
+		this.hudModeText.setPosition(MODE_WIDTH / 2, textY);
+		this.hudMessageText.setPosition(MODE_WIDTH + 16, textY);
+		this.hudScore.setPosition(width - 16, textY);
+		this.hudLives.setPosition(width - 184, textY);
+		this.hudEnergyBg.setPosition(width - 520, bottom).setSize(176, barHeight);
+		this.hudEnergy.setPosition(width - 352, textY);
+		this.hudWave.setPosition(width - 536, textY);
+
+		const commandY = height - COMMAND_BAR_HEIGHT / 2;
+		this.gameOverOverlay.setSize(width, height);
+		this.gameOverCmdBg.setPosition(0, height - COMMAND_BAR_HEIGHT).setSize(width, COMMAND_BAR_HEIGHT);
+		this.gameOverCmdLine.setPosition(16, commandY);
+		this.gameOverCmdCursor.setY(commandY);
+		this.gameOverStatusText.setPosition(width - 16, commandY);
+	}
+
+	// ---- Waves and rewards ----
+	private showBanner(text: string, color: string): void {
+		this.tweens.killTweensOf(this.banner);
+		this.banner.setText(text).setColor(color).setAlpha(1);
+		this.tweens.add({ targets: this.banner, alpha: 0, delay: 1400, duration: 500 });
+	}
+
+	private showCombo(combo: number): void {
+		const { cursorRow, cursorCol } = this.engine;
+		this.tweens.killTweensOf(this.comboText);
+		this.comboText.setText(`x${combo}`).setAlpha(1).setPosition(
+			this.gameAreaStartX + (cursorCol + 1) * this.fontWidth,
+			(cursorRow > this.firstVisibleRow ? cursorRow - 1 : cursorRow + 1) * this.fontHeight
+		);
+		this.tweens.add({ targets: this.comboText, alpha: 0, delay: 500, duration: 400 });
+	}
+
+	private playMarch(delta: number): void {
+		const count = this.enemySystem.activeEnemies.length;
+		this.marchTimer -= delta;
+		if (count === 0 || this.marchTimer > 0) return;
+		playSound('march', MARCH[this.marchStep]);
+		this.marchStep = (this.marchStep + 1) % MARCH.length;
+		this.marchTimer = Math.max(200, 720 - count * 25);
 	}
 
 	// ---- Text rendering ----
 	private renderText(): void {
 		const T = THEMES.minimal;
 
-		const cam = this.cameras.main;
-		const visibleRows = Math.ceil(cam.height / FONT_HEIGHT) + 2;
+		const visibleRows = Math.ceil(viewSize(this.cameras.main).height / this.fontHeight) + 2;
 		const startRow = this.firstVisibleRow;
 		const endRow = startRow + visibleRows;
 
 		// Clean up rows outside the current viewport
-		for (const [rowIndex, textObj] of this.rowTextsBg.entries()) {
-			if (rowIndex < startRow || rowIndex >= endRow || rowIndex >= this.engine.lines.length) {
-				textObj.destroy();
-				this.rowTextsBg.delete(rowIndex);
-				const fg = this.rowTextsFg.get(rowIndex);
-				if (fg) {
-					fg.destroy();
-					this.rowTextsFg.delete(rowIndex);
+		for (const rows of [this.rowTextsBg, this.rowTextsFg]) {
+			for (const [row, text] of rows) {
+				if (row < startRow || row >= endRow) {
+					text.destroy();
+					rows.delete(row);
 				}
 			}
 		}
-		const gameAreaWidth = cam.width - this.gameAreaStartX - PANEL_WIDTH;
-		const visibleCols = Math.floor(gameAreaWidth / this.fontWidth);
 		const startCol = Math.floor(this.firstVisibleCol / RENDER_BLOCK_COLS) * RENDER_BLOCK_COLS;
-		const endCol = startCol + visibleCols + RENDER_BLOCK_COLS;
+		const endCol = startCol + this.getVisibleCols() + RENDER_BLOCK_COLS;
 
 		for (let r = startRow; r < endRow && r < this.engine.lines.length; r++) {
 			const line = this.engine.lines[r] ?? '';
@@ -506,48 +612,30 @@ export class Game extends Scene {
 				}
 			}
 
-			const xPos = Math.floor(this.gameAreaStartX + startCol * this.fontWidth);
-			const targetY = Math.floor(r * FONT_HEIGHT);
-
-			let tBg = this.rowTextsBg.get(r);
-			if (!tBg) {
-				tBg = this.add.text(xPos, targetY, bgString, {
-					fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, color: '#333842', resolution: 3,
-				});
-				tBg.setOrigin(0, 0);
-				tBg.setAlpha(0.28);
-				this.rowTextsBg.set(r, tBg);
-			} else {
-				if (tBg.text !== bgString) tBg.setText(bgString);
-				if (tBg.x !== xPos) tBg.setX(xPos);
-				if (tBg.y !== targetY) tBg.setY(targetY);
-			}
-
-			let tFg = this.rowTextsFg.get(r);
-			if (!tFg) {
-				tFg = this.add.text(xPos, targetY, fgString, {
-					fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, color: T.phaserText, resolution: 3,
-				});
-				tFg.setOrigin(0, 0);
-				this.rowTextsFg.set(r, tFg);
-			} else {
-				if (tFg.text !== fgString) tFg.setText(fgString);
-				if (tFg.x !== xPos) tFg.setX(xPos);
-				if (tFg.y !== targetY) tFg.setY(targetY);
-			}
+			const x = this.gameAreaStartX + startCol * this.fontWidth;
+			this.drawRow(this.rowTextsBg, r, x, bgString, BACKGROUND_TEXT_COLOR);
+			this.drawRow(this.rowTextsFg, r, x, fgString, T.phaserText);
 		}
+
+		const cursorLine = this.engine.lines[this.engine.cursorRow] || '';
+		this.cursorCharText.setText(cursorLine[this.engine.cursorCol] || ' ');
+	}
+
+	private drawRow(rows: Map<number, GameObjects.Text>, row: number, x: number, line: string, color: string): void {
+		const text = line.trimEnd();
+		const existing = rows.get(row);
+		if (existing) existing.setText(text).setX(x);
+		// Most rows hold no player text, so nothing is created for them
+		else if (text) rows.set(row, addGridText(this, x, row * this.fontHeight, text, color, this.fontHeight));
 	}
 
 	// --- Cursor + camera scroll ----
 	private updateCursorPosition() {
 		this.cursorRect.x = Math.floor(this.gameAreaStartX + this.engine.cursorCol * this.fontWidth);
-		this.cursorRect.y = Math.floor(this.engine.cursorRow * FONT_HEIGHT);
+		this.cursorRect.y = Math.floor(this.engine.cursorRow * this.fontHeight);
 
 		this.cursorCharText.x = this.cursorRect.x;
 		this.cursorCharText.y = this.cursorRect.y;
-		const lineStr = this.engine.lines[this.engine.cursorRow] || '';
-		const charUnderCursor = lineStr[this.engine.cursorCol] || ' ';
-		this.cursorCharText.setText(charUnderCursor);
 
 		if (this.engine.mode === 'VISUAL' && this.engine.visualStart) {
 			const startR = Math.min(this.engine.visualStart.row, this.engine.cursorRow);
@@ -556,18 +644,17 @@ export class Game extends Scene {
 			const endC = Math.max(this.engine.visualStart.col, this.engine.cursorCol);
 
 			this.visualRect.x = this.gameAreaStartX + startC * this.fontWidth;
-			this.visualRect.y = startR * FONT_HEIGHT;
+			this.visualRect.y = startR * this.fontHeight;
 			this.visualRect.width = (endC - startC + 1) * this.fontWidth;
-			this.visualRect.height = (endR - startR + 1) * FONT_HEIGHT;
+			this.visualRect.height = (endR - startR + 1) * this.fontHeight;
 			this.visualRect.setVisible(true);
 		} else {
 			this.visualRect.setVisible(false);
 		}
 
 		const cam = this.cameras.main;
-		const visibleRows = Math.floor(cam.height / FONT_HEIGHT);
-		const gameAreaWidth = cam.width - this.gameAreaStartX - PANEL_WIDTH;
-		const visibleCols = Math.floor(gameAreaWidth / this.fontWidth);
+		const visibleRows = this.getVisibleRows();
+		const visibleCols = this.getVisibleCols();
 
 		if (this.engine.cursorRow < this.firstVisibleRow + SCROLLOFF_ROWS)
 			this.firstVisibleRow = Math.max(0, this.engine.cursorRow - SCROLLOFF_ROWS);
@@ -579,7 +666,7 @@ export class Game extends Scene {
 		if (this.engine.cursorCol > this.firstVisibleCol + visibleCols - SCROLLOFF_COLS - 1)
 			this.firstVisibleCol = Math.max(0, this.engine.cursorCol - visibleCols + SCROLLOFF_COLS + 1);
 
-		cam.setScroll(this.firstVisibleCol * this.fontWidth, this.firstVisibleRow * FONT_HEIGHT);
+		cam.setScroll(this.firstVisibleCol * this.fontWidth, this.firstVisibleRow * this.fontHeight);
 
 		// Ensure background text exists anywhere the camera goes
 		this.backgroundSystem.ensureVisiblePopulated(
@@ -588,84 +675,53 @@ export class Game extends Scene {
 			this.firstVisibleCol + visibleCols + 200
 		);
 
-		// Always update text slice after scrolling
-		this.renderText();
+		this.textDirty = true;
 	}
 
 	// ---- Gutter line numbers ----
 	private updateGutterLineNumbers() {
-		const cursorRow = this.engine.cursorRow;
-		for (let i = 0; i < this.lineNumbers.length; i++) {
+		const { cursorRow } = this.engine;
+		const count = Math.ceil(viewSize(this.cameras.main).height / this.fontHeight) + 2;
+		const numbers = Array.from({ length: count }, (_, i) => {
 			const row = this.firstVisibleRow + i;
-			let display = '';
-			if (row >= 0) {
-				if (row === cursorRow) {
-					display = (row + 1).toString();
-				} else {
-					display = Math.abs(row - cursorRow).toString();
-				}
-			}
-			this.lineNumbers[i].setText(display);
-			this.lineNumbers[i].y = row * FONT_HEIGHT;
-		}
+			return row === cursorRow ? '' : Math.abs(row - cursorRow);
+		});
+		// One text for all rows, because each text that changes is sent to the graphics card separately
+		this.lineNumbers.setText(numbers.join('\n')).setY(this.firstVisibleRow * this.fontHeight);
+		this.currentLineNumber.setText(String(cursorRow + 1)).setY(cursorRow * this.fontHeight);
 	}
 
-	private addLineNumbers(): void {
-		const needed = Math.ceil(this.cameras.main.height / FONT_HEIGHT) + 2;
-		while (this.lineNumbers.length < needed) {
-			const t = this.add.text(this.gameAreaStartX - this.fontWidth - 10, 0, '', {
-				fontFamily: '"Press Start 2P", monospace', fontSize: `${FONT_HEIGHT}px`, color: '#303642', align: 'right', resolution: 3
-			});
-			t.setOrigin(1, 0).setScrollFactor(0, 1).setDepth(50);
-			this.lineNumbers.push(t);
-		}
-	}
-
-	private handleResize(size: { width: number; height: number }): void {
-		// After a screen rotation Phaser first reports the old size and then misses the new one
-		const parent = this.scale.parentSize;
-		if (size.width !== parent.width || size.height !== parent.height) {
-			this.scale.refresh();
-			return;
-		}
-
-		const dx = size.width - this.screenSize.width;
-		const dy = size.height - this.screenSize.height;
-		this.screenSize = { width: size.width, height: size.height };
-
-		for (const o of this.stickRight) o.x += dx;
-		for (const o of this.stickBottom) o.y += dy;
-		for (const o of this.stretchX) o.setSize(o.width + dx, o.height);
-		for (const o of this.stretchY) o.setSize(o.width, o.height + dy);
-
-		this.addLineNumbers();
-		this.registersUIDirty = true;
+	private handleResize(): void {
+		this.layout();
+		this.shownRegisters = '';
+		this.updateRegistersUI();
 		this.tutorialSystem?.layout();
 		this.updateCursorPosition();
 		if (this.gameState.isGameOver) this.showGameOver();
 	}
 
 	private updateHUD(): void {
-		const hpBars = '|'.repeat(this.gameState.towerCount);
-		const emptyBars = '.'.repeat(Math.max(0, 5 - this.gameState.towerCount));
-		this.hudLives.setText(`TOWERS: [${hpBars}${emptyBars}]`);
-
-		this.hudScore.setText(`KILLS: ${this.gameState.kills}`);
-		this.hudTime.setText(this.formatTime(this.gameState.elapsedSeconds));
-		this.hudEnergy.setText(`BUFFER: ${this.gameState.energy}`);
+		const { towerCount, wave } = this.gameState;
+		this.hudLives.setText(`Towers ${towerCount}`).setColor(towerCount === 1 && !this.tutorialSystem ? '#e04a3f' : THEMES.minimal.phaserText);
+		this.hudScore.setText(`Kills ${this.gameState.kills}`);
+		this.hudWave.setText(wave > 0 ? `Wave ${wave}` : '');
+		// On a small screen a long message needs this place
+		this.hudWave.setVisible(this.hudMessageText.x + this.hudMessageText.width < this.hudWave.x - this.hudWave.width);
+		this.hudEnergy.setText(`Energy ${this.gameState.energy}`);
 	}
 
 	private flashEnergyHUD(): void {
 		const T = THEMES.minimal;
 
+		playSound('denied');
 		// Invert colors
-		this.hudEnergy.setColor('#0d1117');
-		this.hudEnergyBg.setFillStyle(T.phaserSuccessNum, 1);
+		this.hudEnergy.setColor(T.bg);
+		this.hudEnergyBg.setVisible(true);
 
 		// Flip back after short delay
 		this.time.delayedCall(250, () => {
 			this.hudEnergy.setColor(T.phaserSuccess);
-			this.hudEnergyBg.setFillStyle(0x000000, 0);
+			this.hudEnergyBg.setVisible(false);
 		});
 	}
 
@@ -676,125 +732,122 @@ export class Game extends Scene {
 	}
 
 	// ---- Game over ----
-	private showGameOver(): void {
+	private showGameOver(isNew: boolean = false): void {
 		const T = THEMES.minimal;
-		const cam = this.cameras.main;
-		const w = cam.width;
-		const h = cam.height;
-		const panelW = Math.min(740, w - 80);
-		const panelX = (w - panelW) / 2;
-		const panelY = 40;
-		const panelH = h - 120;
+		const state = this.gameState;
+		const { width, height } = viewSize(this.cameras.main);
+		// A low window shows two columns even if they must shrink a little: one tall column would shrink more
+		const isWide = width >= 2 * COLUMN_WIDTH + 3 * RESULT_PADDING + COLUMN_GAP || width > height * 1.3;
 
-		// Show full-screen dim
+		if (isNew) this.gameOverAt = this.time.now;
+		this.revealTween?.stop();
+		this.banner.setVisible(false);
+		this.comboText.setVisible(false);
 		this.gameOverOverlay.setVisible(true);
 		const panel = this.gameOverContainer.setVisible(true);
 		panel.removeAll(true);
 
-		// ── Panel background ──────────────────────────────────────────────
-		panel.add(this.add.rectangle(panelX, panelY, panelW, panelH, 0x0d1117, 0.98)
-			.setOrigin(0, 0).setScrollFactor(0));
+		const addText = (x: number, y: number, text: string, color: string, size = 16, originX = 0) => {
+			const item = this.add.text(x, y, text, textStyle(size, color)).setOrigin(originX, 0);
+			panel.add(item);
+			return item;
+		};
+		const addRect = (x: number, y: number, w: number, h: number, color: number) => {
+			const item = this.add.rectangle(x, y, w, h, color).setOrigin(0, 0);
+			panel.add(item);
+			return item;
+		};
 
-		// Border
-		const borderPts = [
-			panelX, panelY,
-			panelX + panelW, panelY,
-			panelX + panelW, panelY + panelH,
-			panelX, panelY + panelH,
-			panelX, panelY
-		];
-		const gfx = this.add.graphics().setScrollFactor(0);
-		panel.add(gfx);
-		gfx.lineStyle(1, T.phaserSuccessNum, 0.4);
-		gfx.strokePoints(borderPts.reduce((acc, v, i) => {
-			if (i % 2 === 0) acc.push({ x: v, y: borderPts[i + 1] });
-			return acc;
-		}, [] as { x: number; y: number }[]), true);
+		const background = addRect(0, 0, 1, 1, T.phaserBg);
+		const left = RESULT_PADDING;
+		addText(left, 32, 'Game over', T.phaserDanger, 24);
+		const killsText = addText(left, 72, '', T.phaserWarning, 40);
+		addText(left, 128, this.bestScoreText, T.phaserTextDim);
 
-		// ── Title bar ─────────────────────────────────────────────────────
-		panel.add(this.add.rectangle(panelX, panelY, panelW, 40, T.phaserSuccessNum)
-			.setOrigin(0, 0).setScrollFactor(0));
-		panel.add(this.add.text(panelX + panelW / 2, panelY + 20,
-			'GAME OVER',
-			{ fontFamily: '"Press Start 2P", monospace', fontSize: '16px', color: '#000000', fontStyle: 'bold', resolution: 3 }
-		).setOrigin(0.5, 0.5).setScrollFactor(0));
+		const isGuest = !(window as any).googlePlayerName;
+		let y = 176;
+		this.menuRows = [
+			[isGuest ? ':w name' : ':w', 'Save, play again'], [isGuest ? ':wq name' : ':wq', 'Save, leave'],
+			[':e!', 'Play again'], [':q!', 'Leave']
+		].map(([command, meaning], i) => {
+			const bar = addRect(0, y, COLUMN_WIDTH + 2 * RESULT_PADDING, MENU_ROW_HEIGHT, T.phaserBg).setInteractive({ useHandCursor: true });
+			bar.on('pointerover', () => this.selectMenuRow(i));
+			bar.on('pointerdown', () => {
+				if (this.isSaving) return;
+				this.selectMenuRow(i);
+				this.chooseMenuRow();
+			});
+			const texts = [
+				{ text: addText(left, y + 12, command, T.phaserText), color: T.phaserText },
+				{ text: addText(left + 152, y + 12, meaning, T.phaserTextDim), color: T.phaserTextDim }
+			];
+			y += MENU_ROW_HEIGHT;
+			return { command, bar, texts };
+		});
+		this.selectMenuRow(this.menuIndex);
+		const menuBottom = y;
 
-		// ── Body content ──────────────────────────────────────────────────
-		let cy = panelY + 60; // current Y cursor inside panel
-		const px = panelX + 30;
-		const monoSm = { fontFamily: '"Press Start 2P", monospace', fontSize: '12px', resolution: 3 };
-		const monoMd = { fontFamily: '"Press Start 2P", monospace', fontSize: '16px', resolution: 3 };
+		// --- Results ---
+		const x = isWide ? COLUMN_WIDTH + 2 * RESULT_PADDING + COLUMN_GAP : left;
+		y = isWide ? 36 : menuBottom + 24;
+		const { squares, killsPerSquare } = getKillSquares(state.killsBy, MAX_SQUARES);
+		const picture = this.add.graphics({ x, y });
+		panel.add(picture);
+		const reveal = (share: number) => {
+			killsText.setText(count(Math.round(state.kills * share), 'kill'));
+			picture.clear();
+			squares.slice(0, Math.round(squares.length * share)).forEach((kind, i) => {
+				picture.fillStyle(SQUARE_COLORS[kind]);
+				picture.fillRect(i % SQUARES_PER_ROW * SQUARE_STEP, Math.floor(i / SQUARES_PER_ROW) * SQUARE_STEP, SQUARE_SIZE, SQUARE_SIZE);
+			});
+		};
+		if (squares.length > 0) y += Math.ceil(squares.length / SQUARES_PER_ROW) * SQUARE_STEP + 20;
 
-		// Score banner
-		panel.add(this.add.text(panelX + panelW / 2, cy,
-			`${this.gameState.kills} KILLS`,
-			{ fontFamily: '"Press Start 2P", monospace', fontSize: '42px', color: T.phaserText, resolution: 3 }
-		).setOrigin(0.5, 0).setScrollFactor(0));
-		cy += 60;
+		const addResult = (label: string, value: string | number, color?: number) => {
+			if (color !== undefined) addRect(x, y + 2, SQUARE_SIZE, SQUARE_SIZE, color);
+			addText(color === undefined ? x : x + 24, y, label, T.phaserTextDim);
+			addText(x + COLUMN_WIDTH, y, String(value), T.phaserText, 16, 1);
+			y += RESULT_ROW_HEIGHT;
+		};
+		addResult('By you', state.killsBy.player + state.killsBy.ultimate, SQUARE_COLORS.player);
+		addResult('By towers', state.killsBy.tower, SQUARE_COLORS.tower);
+		addResult('Hit a tower', state.killsBy.crash, SQUARE_COLORS.crash);
+		if (killsPerSquare > 1) addResult('Kills per square', killsPerSquare);
+		y += 16;
+		addResult('Wave', state.wave);
+		addResult('Time', this.formatTime(state.elapsedSeconds));
+		addResult('Best combo', `x${state.bestCombo}`);
+		addResult('Gold words', state.goldWords);
+		y += 16;
+		y += addText(x, y, getTip(state), T.phaserText).setWordWrapWidth(COLUMN_WIDTH).setLineSpacing(8).height;
 
-		// Divider
-		gfx.lineStyle(1, 0x30363d, 1);
-		gfx.lineBetween(px, cy, panelX + panelW - 30, cy);
-		cy += 20;
+		const panelWidth = x + COLUMN_WIDTH + RESULT_PADDING;
+		const panelHeight = Math.max(menuBottom, y) + RESULT_PADDING;
+		const freeHeight = height - COMMAND_BAR_HEIGHT;
+		const scale = Math.min(1, width / panelWidth, freeHeight / panelHeight);
+		panel.setScale(scale).setPosition(Math.round((width - panelWidth * scale) / 2), Math.round((freeHeight - panelHeight * scale) / 2));
+		// As wide as the screen, so nothing behind it is cut in the middle of a word
+		background.setPosition(-panel.x / scale, 0).setSize(width / scale, panelHeight);
+		for (const item of panel.list) (item as GameObjects.Text).setScrollFactor(0);
 
-		// Tower event log header
-		panel.add(this.add.text(px, cy, 'SYSTEM LOGS', { fontFamily: '"Press Start 2P", monospace', color: T.phaserWarning, fontStyle: 'bold', fontSize: '20px', resolution: 3 })
-			.setOrigin(0, 0).setScrollFactor(0));
-		cy += 35;
-
-		// Pull last 5 entries (most recent first) - reduced count to fit larger text
-		const logEntries = this.towerLog.slice(-5).reverse();
-		if (logEntries.length === 0) {
-			panel.add(this.add.text(px + 4, cy, 'no events recorded',
-				{ ...monoSm, color: '#3b4252' }
-			).setOrigin(0, 0).setScrollFactor(0));
-			cy += 25;
-		} else {
-			for (const entry of logEntries) {
-				const timeStr = this.formatTime(entry.ts);
-				let prefix: string, msgColor: string, msg: string;
-				if (entry.kind === 'create') {
-					prefix = '+';
-					msgColor = '#a3be8c';
-					msg = `CREATE ${entry.name}`;
-				} else if (entry.kind === 'destroy') {
-					prefix = '-';
-					msgColor = '#bf616a';
-					msg = `LOST   ${entry.name}`;
-				} else {
-					prefix = '~';
-					msgColor = '#ebcb8b';
-					msg = `EDIT   ${entry.name}`;
-				}
-
-				panel.add(this.add.text(px, cy, timeStr, { ...monoSm, color: '#3b4252' })
-					.setOrigin(0, 0).setScrollFactor(0));
-				panel.add(this.add.text(px + 80, cy, prefix, { ...monoSm, color: msgColor })
-					.setOrigin(0, 0).setScrollFactor(0));
-				panel.add(this.add.text(px + 120, cy, msg, { ...monoSm, color: '#d8dee9' })
-					.setOrigin(0, 0).setScrollFactor(0));
-				cy += 25;
-			}
+		reveal(isNew ? 0 : 1);
+		if (isNew) {
+			this.revealTween = this.tweens.addCounter({
+				from: 0, to: 1, duration: REVEAL_MS, ease: 'Sine.easeOut', onUpdate: tween => reveal(tween.getValue() ?? 1)
+			});
 		}
 
-		// ── Command bar (Show immediately) ────────────────────────────────
-		this.gameOverCmdBg.setVisible(true);
-		this.gameOverCmdBorder.setVisible(true);
-		this.gameOverCmdLine.setVisible(true);
-		this.gameOverCmdCursor.setVisible(true);
-		this.gameOverStatusText.setVisible(true);
+		for (const item of [this.gameOverCmdBg, this.gameOverCmdLine, this.gameOverCmdCursor, this.gameOverStatusText]) {
+			item.setVisible(true);
+		}
 		this.updateGameOverCmdLine();
+	}
 
-		// ── Hint at bottom of panel ────────────────────────────────────────
-		const isGuest = !(window as any).googlePlayerName;
-		const hintY = panelY + panelH - 30;
-		const hintText = isGuest
-			? ':w <name> save & restart  |  :wq <name> save & quit'
-			: ':w save & restart  |  :wq save & quit  |  :q! quit';
-
-		panel.add(this.add.text(panelX + panelW / 2, hintY, hintText,
-			{ fontFamily: '"Press Start 2P", monospace', fontSize: '10px', color: '#3b4252', align: 'center', resolution: 3 }
-		).setOrigin(0.5, 1).setScrollFactor(0));
+	private updateBestScore(): void {
+		const { kills } = this.gameState;
+		const best = loadBestScore();
+		if (kills > best) saveBestScore(kills);
+		this.bestScoreText = kills > best ? 'New best on this device' : `Best on this device: ${best}`;
 	}
 
 	/** `:wq` during play: stop the game first, so the score is final and a failed save can be retried. */
@@ -805,32 +858,42 @@ export class Game extends Scene {
 		}
 		this.gameState.isGameOver = true;
 		this.gameOverCommand = name ? `:wq ${name}` : ':wq';
-		this.showGameOver();
+		this.updateBestScore();
+		this.showGameOver(true);
 		this.saveScore(true, name);
+	}
+
+	private getSaveName(customName?: string): string {
+		const name: string = customName || (window as any).googlePlayerName || 'GUEST';
+		return name.substring(0, 10).toUpperCase();
 	}
 
 	private async saveScore(quitAfter: boolean, customName?: string): Promise<void> {
 		this.isSaving = true;
-		this.gameOverCmdLine.setText('writing...').setColor('#ebcb8b');
+		this.gameOverCmdLine.setText('Saving...').setColor(THEMES.minimal.phaserWarning);
 		this.gameOverCmdCursor.setVisible(false);
 
-		const name = customName || (window as any).googlePlayerName || 'GUEST';
 		try {
 			await apiFetch('/scores', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ playerName: name.substring(0, 10).toUpperCase(), score: this.gameState.kills })
+				body: JSON.stringify({ playerName: this.getSaveName(customName), score: this.gameState.kills })
 			});
 		} catch (e) {
 			console.error('Failed to save score', e);
 			this.isSaving = false;
 			this.updateGameOverCmdLine();
-			this.gameOverStatusText.setText('SAVE FAILED: Enter to retry, Esc to cancel');
+			this.gameOverStatusText.setText('Not saved. Enter: retry, Esc: cancel');
 			return;
 		}
 
 		if (quitAfter) this.quitToDashboard();
 		else this.scene.restart();
+	}
+
+	private startRealGame() {
+		if ((window as any).__vimArenaPlay) (window as any).__vimArenaPlay();
+		else window.location.pathname = '/play';
 	}
 
 	private quitToDashboard() {
@@ -842,149 +905,56 @@ export class Game extends Scene {
 	}
 
 
+	// ---- Side panel ----
+	private addPanelText(text: string | string[], color: string, x = 0, y = 0): GameObjects.Text {
+		return this.add.text(x, y, text, textStyle(16, color)).setScrollFactor(0).setDepth(42);
+	}
 
-	// ---- Registers UI ----
 	private updateRegistersUI(): void {
 		const T = THEMES.minimal;
-		const clipboardSystem = this.towerSystem.clipboard;
-		const clipboardX = this.cameras.main.width - PANEL_WIDTH;
+		const clipboard = this.towerSystem.clipboard;
+		const unnamed = clipboard.getUnnamed();
+		const entries = Array.from(clipboard.getRegisters(), ([register, entry]) => ({ keys: `"${register}p`, entry }))
+			.sort((a, b) => (a.keys < b.keys ? -1 : 1));
+		if (unnamed) entries.unshift({ keys: 'p', entry: unnamed });
+
+		const rows = entries.map(({ keys, entry }) => {
+			const cost = clipboard.getEntryCost(entry);
+			return {
+				name: entry.towerType.name.replace(' Tower', ''),
+				keys: `${keys} ${cost}E`,
+				picture: entry.towerType.pattern.slice(0, PICTURE_CELLS).map(line => line.slice(0, PICTURE_CELLS)),
+				canPay: this.gameState.energy >= cost
+			};
+		});
+		// Creating text is slow, so this is redrawn only when a register, a price or what the player can pay has changed
+		const current = JSON.stringify(rows);
+		if (current === this.shownRegisters) return;
+		this.shownRegisters = current;
 
 		for (const entry of this.clipboardEntries) entry.destroy();
 		this.clipboardEntries = [];
 
-		const unnamed = clipboardSystem.getUnnamed();
-		const named = clipboardSystem.getRegisters();
-		let y = 50;
-
-		if (unnamed) {
-			const cost = clipboardSystem.getEntryCost(unnamed);
-			const statStr = cost > 0 ? ` (${cost}E)` : '';
-			const nameText = this.add.text(clipboardX + 16, y,
-				`[.] ${unnamed.towerType.name}${statStr}`,
-				{ fontFamily: '"Press Start 2P", monospace', fontSize: '9px', color: T.phaserAccent, resolution: 3 }
+		const x = this.getPlayArea().right + PANEL_PADDING;
+		const textX = x + PICTURE_CELLS * 16 + 24;
+		let y = 48;
+		for (const { name, keys, picture, canPay } of rows) {
+			const image = this.addPanelText(picture, canPay ? T.phaserText : TOO_EXPENSIVE_COLOR, x, y);
+			const height = Math.max(image.height, 40);
+			const textY = y + (height - 40) / 2;
+			image.y += (height - image.height) / 2;
+			this.clipboardEntries.push(
+				image,
+				this.addPanelText(name, canPay ? T.phaserText : TOO_EXPENSIVE_COLOR, textX, textY),
+				this.addPanelText(keys, canPay ? T.phaserWarning : TOO_EXPENSIVE_COLOR, textX, textY + 24)
 			);
-			nameText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-			this.clipboardEntries.push(nameText);
-
-			const pLines = unnamed.towerType.pattern;
-			for (let r = 0; r < pLines.length; r++) {
-				const lineText = this.add.text(clipboardX + 16, y + 14 + (r * 10), pLines[r], {
-					fontFamily: '"Press Start 2P", monospace', fontSize: '9px', color: '#ffffff', resolution: 3
-				});
-				lineText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-				this.clipboardEntries.push(lineText);
-			}
-			y += 14 + (pLines.length * 10) + 14;
+			y += height + 12;
 		}
 
-		for (const [reg, entry] of Array.from(named.entries()).sort()) {
-			const cost = clipboardSystem.getEntryCost(entry);
-			const statStr = cost > 0 ? ` (${cost}E)` : '';
-
-			const nameText = this.add.text(clipboardX + 16, y,
-				`[${reg}] ${entry.towerType.name}${statStr}`,
-				{ fontFamily: '"Press Start 2P", monospace', fontSize: '9px', color: '#e6b800', resolution: 3 }
-			);
-			nameText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-			this.clipboardEntries.push(nameText);
-
-			const pLines = entry.towerType.pattern;
-			for (let r = 0; r < pLines.length; r++) {
-				const lineText = this.add.text(clipboardX + 16, y + 14 + (r * 10), pLines[r], {
-					fontFamily: '"Press Start 2P", monospace', fontSize: '9px', color: '#ffffff', resolution: 3
-				});
-				lineText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-				this.clipboardEntries.push(lineText);
-			}
-
-			y += 14 + (pLines.length * 10) + 14;
-		}
-
-		if (!unnamed && named.size === 0) {
-			const noEntries = this.add.text(clipboardX + 16, y,
-				'No registers unlocked!\nDefeat enemies to copy.',
-				{ fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#8b949e', wordWrap: { width: PANEL_WIDTH - 32, useAdvancedWrap: true }, resolution: 3 }
-			);
-			noEntries.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-			this.clipboardEntries.push(noEntries);
-			y += 35;
-		}
-
-		// COMMANDS section — built only once, then kept below the registers
-		let cy = Math.max(y + 12, 220);
-		if (this.commandEntries.length > 0) {
-			const dy = cy - this.commandEntries[0].y;
-			for (const entry of this.commandEntries) entry.y += dy;
-		} else {
-			const cmdTitle = this.add.text(clipboardX + 16, cy, 'COMMANDS', {
-				fontFamily: '"Press Start 2P", monospace', fontSize: '11px', color: '#ffffff', resolution: 3
-			});
-			cmdTitle.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-			this.commandEntries.push(cmdTitle);
-			cy += 20;
-
-			const COMMAND_GROUPS = [
-				{
-					name: 'MODES',
-					cmds: [
-						{ k: 'ESC', d: 'NORMAL' },
-						{ k: 'i/a/o', d: 'INSERT/BUILD' },
-						{ k: 'v', d: 'VISUAL' },
-						{ k: ':', d: 'COMMAND' }
-					]
-				},
-				{
-					name: 'MOTIONS',
-					cmds: [
-						{ k: 'hjkl', d: 'MOVE' },
-						{ k: 'w/b/e', d: 'WORD MOVE' },
-						{ k: '0/$', d: 'START/END' },
-						{ k: 'gg/G', d: 'TOP/BOTTOM' }
-					]
-				},
-				{
-					name: 'EDITING',
-					cmds: [
-						{ k: 'y/p', d: 'YANK/PASTE' },
-						{ k: 'x/r', d: 'DEL/REPLACE' },
-						{ k: 'd[m]', d: 'DELETE SEG' },
-						{ k: '"[a]', d: 'USE REGISTER' }
-					]
-				},
-				{
-					name: 'SYSTEM',
-					cmds: [
-						{ k: '/[q]', d: 'SEARCH' },
-						{ k: ':ult', d: 'ULTIMATE' },
-						{ k: ':wq', d: 'SAVE & QUIT' },
-						{ k: ':lb', d: 'LEADERBOARD' }
-					]
-				}
-			];
-
-			for (const group of COMMAND_GROUPS) {
-				cy += 4;
-				const groupHead = this.add.text(clipboardX + 16, cy, group.name, {
-					fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#8b949e', resolution: 3
-				});
-				groupHead.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-				this.commandEntries.push(groupHead);
-				cy += 13;
-
-				for (const cmd of group.cmds) {
-					const kText = this.add.text(clipboardX + 16, cy, cmd.k.padEnd(7), {
-						fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#e6b800', resolution: 3
-					});
-					const dText = this.add.text(clipboardX + 90, cy, cmd.d, {
-						fontFamily: '"Press Start 2P", monospace', fontSize: '8px', color: '#c9d1d9', resolution: 3
-					});
-					kText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-					dText.setOrigin(0, 0).setScrollFactor(0).setDepth(42);
-					this.commandEntries.push(kText, dText);
-					cy += 13;
-				}
-			}
-			this.stickRight.push(...this.commandEntries);
-		}
+		// The list stays below the registers, however many there are
+		const [title, keys, meanings] = this.keyList;
+		title.setPosition(x, y + 8);
+		keys.setPosition(x, y + 36);
+		meanings.setPosition(x + 96, y + 36);
 	}
 }

@@ -10,7 +10,6 @@ interface VimLayoutProps {
     statusShortcuts: string;
     bodyRef?: React.Ref<HTMLDivElement>;
     gutterLineHeight?: number;
-    bodyAlignItems?: string;
     transparentBg?: boolean;
 }
 
@@ -24,7 +23,6 @@ export function VimLayout({
     statusShortcuts,
     bodyRef,
     gutterLineHeight = 28,
-    bodyAlignItems = 'center',
     transparentBg = false
 }: VimLayoutProps) {
     const isCommand = vimMode === 'COMMAND' || vimMode === 'SEARCH';
@@ -42,7 +40,7 @@ export function VimLayout({
                     </div>
 
                     {/* ── Body ── */}
-                    <div ref={bodyRef} className="vim-body" style={{ padding: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: bodyAlignItems }}>
+                    <div ref={bodyRef} className="vim-body" style={{ padding: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                         {children}
                         <div style={{
                             marginTop: 'auto',
@@ -118,8 +116,8 @@ export function VimLayout({
                             {commandBuffer || ''}
                         </span>
                         {!commandBuffer && (
-                            <span style={{ color: 'var(--text-muted)', fontSize: '12px', fontStyle: 'italic', opacity: 0.5 }}>
-                                enter command...
+                            <span style={{ color: 'var(--text-dim)', fontSize: '12px' }}>
+                                type : to enter a command
                             </span>
                         )}
                         {commandBuffer && <div className="vim-cursor" style={{ background: 'var(--text)', width: '8px', height: '18px' }} />}

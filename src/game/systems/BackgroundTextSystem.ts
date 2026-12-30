@@ -30,35 +30,13 @@ export class BackgroundTextSystem {
         this.vim = vim;
     }
 
-    /** Seeds the buffer with random words, skipping rows/cols already occupied by tower patterns. */
-    populate(totalRows: number, targetCols: number): void {
-        while (this.vim.lines.length < totalRows) this.vim.lines.push('');
-        for (let row = 0; row < totalRows; row++) {
-            this.generateSegment(row, 0, targetCols);
-        }
-    }
-
+    /** Adds whole words until `endCol` is reached; the last one may run past it. */
     private generateSegment(row: number, startCol: number, endCol: number): void {
-        const toGenerate = endCol - startCol;
-        if (toGenerate <= 0) return;
-
-        const line: string[] = [];
-        let len = 0;
-
-        while (len < toGenerate) {
-            const word = pick(WORDS);
-            if (len + word.length > toGenerate) break;
-            if (line.length > 0) { line.push(' '); len++; }
-            line.push(word);
-            len += word.length;
+        let text = '';
+        while (startCol + text.length < endCol) {
+            if (startCol + text.length > 0) text += ' ';
+            text += pick(WORDS);
         }
-
-        if (line.length === 0) {
-            this.generatedCols.set(row, Math.max(this.generatedCols.get(row) || 0, endCol));
-            return;
-        }
-        
-        const text = line.join('');
 
         let existingLine = this.vim.lines[row] || '';
         existingLine = existingLine.padEnd(startCol + text.length, ' ');
@@ -83,9 +61,10 @@ export class BackgroundTextSystem {
         }
 
         this.vim.lines[row] = newLine;
-        this.generatedCols.set(row, Math.max(this.generatedCols.get(row) || 0, startCol + text.length));
+        this.generatedCols.set(row, startCol + text.length);
     }
 
+    /** Fills the rows with random words, leaving cells alone that already hold text or a tower. */
     ensureVisiblePopulated(startRow: number, endRow: number, targetCols: number): void {
         while (this.vim.lines.length <= endRow) {
             this.vim.lines.push('');
