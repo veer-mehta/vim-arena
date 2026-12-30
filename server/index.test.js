@@ -1,10 +1,15 @@
 process.env.GOOGLE_CLIENT_ID = 'test-client';
+process.env.MONGODB_URI = 'test-database';
 const { test, before, after, beforeEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
 const { OAuth2Client } = require('google-auth-library');
 const Score = require('./models/Score');
 const Session = require('./models/Session');
-const { app } = require('./index');
+
+const connections = [];
+mongoose.connect = async uri => { connections.push(uri); };
+const app = require('./index');
 
 let server, url, saved, sessions;
 
@@ -35,6 +40,11 @@ async function login(sub = 'google-1', given_name = 'Alexandrina') {
   assert.equal(res.status, 200);
   return res.json();
 }
+
+test('a host that loads the file gets the app, already connecting to the database', () => {
+  assert.equal(typeof app, 'function');
+  assert.deepEqual(connections, ['test-database']);
+});
 
 test('a guest score is stored without an owner', async () => {
   assert.equal((await post({ playerName: 'BOB', score: 7 })).status, 201);

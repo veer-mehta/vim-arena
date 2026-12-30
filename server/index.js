@@ -11,6 +11,13 @@ const Session = require('./models/Session');
 const { MONGODB_URI, GOOGLE_CLIENT_ID, PORT = 3000, TRUST_PROXY = 1 } = process.env;
 const SESSION_DAYS = 90;
 
+if (!MONGODB_URI || !GOOGLE_CLIENT_ID) {
+  throw new Error('Set MONGODB_URI and GOOGLE_CLIENT_ID before starting the server');
+}
+mongoose.connect(MONGODB_URI)
+  .then(() => console.log('Connected to MongoDB!'))
+  .catch(err => console.error('MongoDB connection error:', err));
+
 const google = new OAuth2Client();
 const app = express();
 app.set('trust proxy', Number(TRUST_PROXY));
@@ -91,14 +98,7 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
-  if (!MONGODB_URI || !GOOGLE_CLIENT_ID) {
-    console.error('Set MONGODB_URI and GOOGLE_CLIENT_ID before starting the server');
-    process.exit(1);
-  }
-  mongoose.connect(MONGODB_URI)
-    .then(() => console.log('Connected to MongoDB!'))
-    .catch(err => console.error('MongoDB connection error:', err));
   app.listen(PORT, () => console.log(`Server listening on port ${PORT}`));
 }
 
-module.exports = { app };
+module.exports = app;
