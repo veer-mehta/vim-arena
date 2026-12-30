@@ -30,7 +30,7 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
     const token = loadUser()?.token;
     if (token) headers.set('Authorization', `Bearer ${token}`);
 
-    const res = await fetch(`${import.meta.env.VITE_API_URL}${path}`, { ...init, headers });
+    const res = await fetch(`${import.meta.env.VITE_API_URL}`.replace(/\/$/, '') + path, { ...init, headers });
     if (!res.ok) throw new ApiError(res.status);
     return res;
 }

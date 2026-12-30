@@ -17,6 +17,14 @@ test('an error reply throws instead of passing as data', async () => {
     await expect(apiFetch('/scores')).rejects.toMatchObject({ status: 500 });
 });
 
+test.each(['https://server.test', 'https://server.test/'])('the server address %s works', async address => {
+    reply(200);
+    vi.stubEnv('VITE_API_URL', address);
+    await apiFetch('/scores');
+    expect(vi.mocked(fetch).mock.lastCall![0]).toBe('https://server.test/scores');
+    vi.unstubAllEnvs();
+});
+
 test('the login is sent only when there is one', async () => {
     reply(200);
     const sent = () => new Headers(vi.mocked(fetch).mock.lastCall![1]!.headers).get('Authorization');
