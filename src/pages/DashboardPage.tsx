@@ -106,7 +106,6 @@ export default function DashboardPage() {
                     setCommandBuffer('');
                     setVimMode('NORMAL');
                 } else if (!(e.target instanceof Element && e.target.closest('a, button'))) {
-                    // A focused link or button already reacts to Enter by itself
                     runCommand(MENU[selectedRef.current].command);
                 }
                 return;
@@ -145,7 +144,6 @@ export default function DashboardPage() {
                 else if (e.key === 'f') scrollBy(el.clientHeight - LINE);
                 else if (e.key === 'b') scrollBy(-el.clientHeight + LINE);
             } else if (e.key === 'j' || e.key === 'ArrowDown') {
-                // First through the menu, then down the page
                 if (selectedRef.current < MENU.length - 1) {
                     e.preventDefault();
                     setSelected(selectedRef.current + 1);
@@ -263,7 +261,6 @@ export default function DashboardPage() {
     );
 }
 
-/** Lights up when its key is pressed. */
 function KeyCap({ name, litKey }: { name: string; litKey: string }) {
     return <kbd className={`dash-cap${name === litKey ? ' is-lit' : ''}`}>{name}</kbd>;
 }

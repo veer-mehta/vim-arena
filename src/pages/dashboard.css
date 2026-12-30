@@ -3,7 +3,6 @@
     width: 100%;
 }
 
-/* ── The arena, with the menu on top; its sizes are multiples of the 16px letters, so none is cut ── */
 .dash-hero {
     position: relative;
     padding: 48px 32px;
@@ -23,7 +22,6 @@
     font: 24px/32px var(--pixel);
 }
 
-/* The title of the game */
 .dash-menu .dash-name {
     font-size: 40px;
     line-height: 48px;
@@ -57,7 +55,6 @@
     color: var(--text);
 }
 
-/* The selected line is the Vim cursor */
 .dash-item.is-selected,
 .dash-item.is-selected code {
     background: var(--cursor);
@@ -82,7 +79,6 @@
     color: var(--text);
 }
 
-/* ── Below the arena ── */
 .dash-section {
     padding: 56px 56px 0;
 }

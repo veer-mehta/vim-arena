@@ -1,6 +1,5 @@
 import { VimEngine } from '../vim/VimEngine';
 
-// Programming / terminal themed words that give meaningful w/e/b targets
 const WORDS = [
     'function', 'return', 'const', 'let', 'type', 'class', 'import', 'export',
     'interface', 'array', 'string', 'number', 'boolean', 'object', 'async',
@@ -30,7 +29,6 @@ export class BackgroundTextSystem {
         this.vim = vim;
     }
 
-    /** Adds whole words until `endCol` is reached; the last one may run past it. */
     private generateSegment(row: number, startCol: number, endCol: number): void {
         let text = '';
         while (startCol + text.length < endCol) {
@@ -64,7 +62,6 @@ export class BackgroundTextSystem {
         this.generatedCols.set(row, startCol + text.length);
     }
 
-    /** Fills the rows with random words, leaving cells alone that already hold text or a tower. */
     ensureVisiblePopulated(startRow: number, endRow: number, targetCols: number): void {
         while (this.vim.lines.length <= endRow) {
             this.vim.lines.push('');

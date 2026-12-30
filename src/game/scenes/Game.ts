@@ -8,7 +8,7 @@ import { BackgroundTextSystem } from '../systems/BackgroundTextSystem';
 import { BonusSystem } from '../systems/BonusSystem';
 import { PANEL_HEIGHT as TUTORIAL_HEIGHT, TutorialSystem } from '../systems/TutorialSystem';
 import { addGridText, matchScreenResolution, measureCell, textStyle, viewSize } from '../text';
-import { THEMES } from '../../context/ThemeContext';
+import { THEME } from '../theme';
 import { count } from '../../format';
 import { getKillSquares } from '../killSquares';
 import { getTip } from '../tips';
@@ -21,18 +21,14 @@ const HUD_HEIGHT = 32;
 const MODE_WIDTH = 128;
 const PANEL_WIDTH = 320;
 const PANEL_PADDING = 16;
-// Copied text can be a whole row; the side panel shows only its start
 const PICTURE_CELLS = 5;
 const COMMAND_BAR_HEIGHT = 56;
-// Text is drawn in blocks this many columns wide, so most sideways moves need no redraw
 const RENDER_BLOCK_COLS = 40;
 const BACKGROUND_TEXT_COLOR = '#23272e';
 const LINE_NUMBER_COLOR = '#3d434f';
 const TOO_EXPENSIVE_COLOR = '#555555';
-// Firefox opens its own search on / and '
 const BROWSER_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', '/', "'"];
 const SAVE_COMMAND = /^:(wq?)(?:\s+(.+))?$/;
-// Game over: a menu on the left and the results on the right, or below it on a narrow screen
 const COLUMN_WIDTH = 432;
 const COLUMN_GAP = 48;
 const RESULT_PADDING = 32;
@@ -43,10 +39,8 @@ const SQUARE_STEP = 16;
 const SQUARES_PER_ROW = COLUMN_WIDTH / SQUARE_STEP;
 const MAX_SQUARES = SQUARES_PER_ROW * 6;
 const REVEAL_MS = 900;
-/** Keys the player was still pressing when the game ended must not choose anything. */
 const MENU_DELAY_MS = 800;
 const SQUARE_COLORS = { player: 0xe6b800, tower: 0xffffff, crash: 0xb32d2d };
-// A falling bass line, faster the more enemies there are; in semitones
 const MARCH = [0, -2, -4, -5];
 
 const KEYS = [
@@ -62,7 +56,6 @@ const KEYS = [
 ];
 
 export class Game extends Scene {
-	// --- Vim layer ---
 	private engine!: VimEngine;
 	private cursorRect!: GameObjects.Rectangle;
 	private cursorCharText!: GameObjects.Text;
@@ -90,7 +83,6 @@ export class Game extends Scene {
 	private marchStep: number = 0;
 	private backgroundSystem!: BackgroundTextSystem;
 	private tutorialSystem?: TutorialSystem;
-	// --- Game Over Overlay ---
 	private gameOverOverlay!: GameObjects.Rectangle;
 	private gameOverContainer!: GameObjects.Container;
 	private gameOverCmdLine!: GameObjects.Text;
@@ -111,7 +103,6 @@ export class Game extends Scene {
 	private gameAreaStartX: number = 0;
 	private textDirty: boolean = true;
 	private shownRegisters: string = '';
-	/** The heading, the keys and what they do. */
 	private keyList: GameObjects.Text[] = [];
 
 	constructor() { super('Game'); }
@@ -123,7 +114,6 @@ export class Game extends Scene {
 	private gameOverAt: number = 0;
 	private revealTween?: Tweens.Tween;
 
-	/** Phaser reuses this object on restart, so everything a finished game left behind must be cleared. */
 	init() {
 		this.rowTextsBg.clear();
 		this.rowTextsFg.clear();
@@ -137,7 +127,7 @@ export class Game extends Scene {
 	}
 
 	create() {
-		const T = THEMES.minimal;
+		const T = THEME;
 
 		matchScreenResolution(this);
 		this.cameras.main.setBackgroundColor(T.bg);
@@ -149,7 +139,6 @@ export class Game extends Scene {
 
 		this.gameAreaStartX = 80;
 
-		// --- Side panel ---
 		this.clipboardBg = this.addBar(T.phaserBgPanel, 41);
 		this.clipboardTitle = this.addPanelText('TOWERS', T.phaserTextDim);
 		this.keyList = [
@@ -158,16 +147,13 @@ export class Game extends Scene {
 			this.addPanelText(KEYS.map(([, meaning]) => meaning), T.phaserText).setLineSpacing(4)
 		];
 
-		// --- Cursor ---
 		this.cursorRect = this.add.rectangle(0, 0, this.fontWidth, this.fontHeight, T.phaserCursor, 1.0);
 		this.cursorRect.setOrigin(0, 0).setDepth(10);
 		this.cursorCharText = addGridText(this, 0, 0, '', T.bg, this.fontHeight).setDepth(11);
 
-		// --- Visual Mode Highlight ---
 		this.visualRect = this.add.rectangle(0, 0, 0, 0, T.phaserVisual, 0.3);
 		this.visualRect.setOrigin(0, 0).setDepth(9).setVisible(false);
 
-		// --- Line numbers ---
 		this.gutterBg = this.addBar(T.phaserBg, 49);
 		this.lineNumbers = addGridText(this, this.gameAreaStartX - this.fontWidth, 0, '0', LINE_NUMBER_COLOR, this.fontHeight);
 		this.lineNumbers.setOrigin(1, 0).setAlign('right').setScrollFactor(0, 1).setDepth(50);
@@ -175,12 +161,10 @@ export class Game extends Scene {
 		this.currentLineNumber = addGridText(this, this.lineNumbers.x, 0, '', T.phaserText, this.fontHeight);
 		this.currentLineNumber.setOrigin(1, 0).setScrollFactor(0, 1).setDepth(50);
 
-		// --- Initialize systems ---
 		const isTutorial = this.registry.get('mode') === 'tutorial';
 		this.gameState = new GameState();
 		this.gameState.canLose = !isTutorial;
 		this.enemySystem = new EnemySystem(this, this.gameState, this.gameAreaStartX, this.fontWidth, this.fontHeight);
-		// Calculate game area columns to center towers
 		const gameAreaCols = this.getVisibleCols();
 		const centerCol = Math.floor(gameAreaCols / 2);
 
@@ -202,7 +186,6 @@ export class Game extends Scene {
 			this.flashEnergyHUD();
 		};
 
-		// --- Vim engine events ---
 		this.engine.getViewport = () => {
 			return {
 				startCol: this.firstVisibleCol,
@@ -227,7 +210,6 @@ export class Game extends Scene {
 			return false;
 		};
 
-		// --- Waves and rewards ---
 		this.banner = this.add.text(0, 0, '', {
 			...textStyle(24, T.phaserText), align: 'center', lineSpacing: 12, backgroundColor: T.bg, padding: { x: 24, y: 16 }
 		}).setOrigin(0.5, 1).setDepth(40).setScrollFactor(0).setAlpha(0);
@@ -246,12 +228,10 @@ export class Game extends Scene {
 				return;
 			}
 			const { combo } = this.gameState;
-			// Higher with every kill, for up to two octaves
 			playSound('strike', Math.min(24, combo * 2));
 			if (combo >= 3) this.showCombo(combo);
 		};
 
-		// --- Game state events ---
 		this.gameState.onGameOver = () => {
 			playSound('gameOver');
 			this.updateBestScore();
@@ -283,7 +263,6 @@ export class Game extends Scene {
 			}
 		};
 
-		// --- HUD and Overlays ---
 		const addHudText = (originX: number, color: string) =>
 			this.add.text(0, 0, '', textStyle(16, color)).setOrigin(originX, 0.5).setDepth(101).setScrollFactor(0);
 
@@ -309,13 +288,10 @@ export class Game extends Scene {
 			showMessage(status);
 		};
 
-		// Game over overlay (created but populated in showGameOver)
 		this.gameOverOverlay = this.addBar(T.phaserBg, 300).setAlpha(0.85).setVisible(false);
 
-		// Container holds all game-over UI so it can be hidden/shown cleanly
 		this.gameOverContainer = this.add.container(0, 0).setDepth(301).setScrollFactor(0).setVisible(false);
 
-		// Command line at the bottom — a vim-style bar
 		const addCommandText = (originX: number, color: string) =>
 			this.add.text(0, 0, '', textStyle(16, color)).setOrigin(originX, 0.5).setDepth(312).setScrollFactor(0).setVisible(false);
 		this.gameOverCmdBg = this.addBar(T.phaserBgPanel, 310).setVisible(false);
@@ -334,7 +310,6 @@ export class Game extends Scene {
 			this.game.events.off('blur', releaseKeys);
 		});
 
-		// Last, because the tutorial wraps the engine callbacks set above
 		if (isTutorial) {
 			this.enemySystem.spawnEnabled = false;
 			this.bonusSystem.spawnEnabled = false;
@@ -345,11 +320,8 @@ export class Game extends Scene {
 			});
 		}
 
-		// After the tutorial, whose panel moves the banner up
 		this.layout();
 
-		// --- Input ---
-		// Not through Phaser: it repeats earlier keys when several arrive within one frame
 		const listeners = new AbortController();
 		this.events.once('shutdown', () => listeners.abort());
 		this.events.once('destroy', () => listeners.abort());
@@ -359,7 +331,6 @@ export class Game extends Scene {
 				return;
 			}
 
-			// Keep the browser from acting on keys the game uses
 			if (BROWSER_KEYS.includes(event.key)) {
 				event.preventDefault();
 			}
@@ -369,7 +340,6 @@ export class Game extends Scene {
 
 		window.addEventListener('keyup', event => this.engine.handleKeyUp(event), { signal: listeners.signal });
 
-		// Initialize display
 		this.engine.triggerCursorMoved();
 	}
 
@@ -403,21 +373,19 @@ export class Game extends Scene {
 		} else if (this.gameOverCommand === ':e!') {
 			this.scene.restart();
 		} else {
-			// Unknown command — flash red
-			this.gameOverCmdLine.setColor(THEMES.minimal.phaserDanger);
-			this.time.delayedCall(400, () => this.gameOverCmdLine.setColor(THEMES.minimal.phaserText));
+			this.gameOverCmdLine.setColor(THEME.phaserDanger);
+			this.time.delayedCall(400, () => this.gameOverCmdLine.setColor(THEME.phaserText));
 		}
 	}
 
 	private selectMenuRow(index: number): void {
 		this.menuIndex = index;
 		this.menuRows.forEach(({ bar, texts }, i) => {
-			bar.setFillStyle(i === index ? THEMES.minimal.phaserCursor : THEMES.minimal.phaserBg);
-			for (const { text, color } of texts) text.setColor(i === index ? THEMES.minimal.bg : color);
+			bar.setFillStyle(i === index ? THEME.phaserCursor : THEME.phaserBg);
+			for (const { text, color } of texts) text.setColor(i === index ? THEME.bg : color);
 		});
 	}
 
-	/** The first save still needs a name, so it only starts the command. */
 	private chooseMenuRow(): void {
 		const { command } = this.menuRows[this.menuIndex];
 		const needsName = command.endsWith(' name');
@@ -427,7 +395,7 @@ export class Game extends Scene {
 	}
 
 	private updateGameOverCmdLine() {
-		const T = THEMES.minimal;
+		const T = THEME;
 		const cmd = this.gameOverCommand;
 		this.gameOverCmdLine.setText(cmd || '');
 
@@ -447,14 +415,12 @@ export class Game extends Scene {
 
 	update(_time: number, delta: number) {
 		if (!this.gameState.isGameOver) this.engine.update(delta);
-		// Drawn here, so several changes in one frame cost one redraw
 		if (this.textDirty) {
 			this.textDirty = false;
 			this.renderText();
 		}
 
 		if (this.gameState.isGameOver) {
-			// Blink cursor
 			this.cursorBlinkTimer += delta;
 			if (this.cursorBlinkTimer > 530) {
 				this.cursorBlinkTimer = 0;
@@ -492,7 +458,6 @@ export class Game extends Scene {
 		return Math.max(1, Math.floor((viewSize(this.cameras.main).height - HUD_HEIGHT) / this.fontHeight));
 	}
 
-	/** The arena ends on a whole cell; the side panel and the status bar take what is left, so no letter is cut. */
 	private getPlayArea(): { right: number; bottom: number } {
 		return {
 			right: this.gameAreaStartX + this.getVisibleCols() * this.fontWidth,
@@ -500,12 +465,10 @@ export class Game extends Scene {
 		};
 	}
 
-	/** A plain rectangle that stays in place; `layout` gives it its position and size. */
 	private addBar(color: number, depth: number): GameObjects.Rectangle {
 		return this.add.rectangle(0, 0, 1, 1, color).setOrigin(0, 0).setDepth(depth).setScrollFactor(0);
 	}
 
-	/** Places everything that depends on the screen size. */
 	private layout(): void {
 		const { width, height } = viewSize(this.cameras.main);
 		const { right, bottom } = this.getPlayArea();
@@ -535,7 +498,6 @@ export class Game extends Scene {
 		this.gameOverStatusText.setPosition(width - 16, commandY);
 	}
 
-	// ---- Waves and rewards ----
 	private showBanner(text: string, color: string): void {
 		this.tweens.killTweensOf(this.banner);
 		this.banner.setText(text).setColor(color).setAlpha(1);
@@ -561,15 +523,13 @@ export class Game extends Scene {
 		this.marchTimer = Math.max(200, 720 - count * 25);
 	}
 
-	// ---- Text rendering ----
 	private renderText(): void {
-		const T = THEMES.minimal;
+		const T = THEME;
 
 		const visibleRows = Math.ceil(viewSize(this.cameras.main).height / this.fontHeight) + 2;
 		const startRow = this.firstVisibleRow;
 		const endRow = startRow + visibleRows;
 
-		// Clean up rows outside the current viewport
 		for (const rows of [this.rowTextsBg, this.rowTextsFg]) {
 			for (const [row, text] of rows) {
 				if (row < startRow || row >= endRow) {
@@ -616,11 +576,9 @@ export class Game extends Scene {
 		const text = line.trimEnd();
 		const existing = rows.get(row);
 		if (existing) existing.setText(text).setX(x);
-		// Most rows hold no player text, so nothing is created for them
 		else if (text) rows.set(row, addGridText(this, x, row * this.fontHeight, text, color, this.fontHeight));
 	}
 
-	// --- Cursor + camera scroll ----
 	private updateCursorPosition() {
 		this.cursorRect.x = Math.floor(this.gameAreaStartX + this.engine.cursorCol * this.fontWidth);
 		this.cursorRect.y = Math.floor(this.engine.cursorRow * this.fontHeight);
@@ -659,7 +617,6 @@ export class Game extends Scene {
 
 		cam.setScroll(this.firstVisibleCol * this.fontWidth, this.firstVisibleRow * this.fontHeight);
 
-		// Ensure background text exists anywhere the camera goes
 		this.backgroundSystem.ensureVisiblePopulated(
 			this.firstVisibleRow,
 			this.firstVisibleRow + visibleRows + 10,
@@ -669,7 +626,6 @@ export class Game extends Scene {
 		this.textDirty = true;
 	}
 
-	// ---- Gutter line numbers ----
 	private updateGutterLineNumbers() {
 		const { cursorRow } = this.engine;
 		const count = Math.ceil(viewSize(this.cameras.main).height / this.fontHeight) + 2;
@@ -677,7 +633,6 @@ export class Game extends Scene {
 			const row = this.firstVisibleRow + i;
 			return row === cursorRow ? '' : Math.abs(row - cursorRow);
 		});
-		// One text for all rows, because each text that changes is sent to the graphics card separately
 		this.lineNumbers.setText(numbers.join('\n')).setY(this.firstVisibleRow * this.fontHeight);
 		this.currentLineNumber.setText(String(cursorRow + 1)).setY(cursorRow * this.fontHeight);
 	}
@@ -693,23 +648,20 @@ export class Game extends Scene {
 
 	private updateHUD(): void {
 		const { towerCount, wave } = this.gameState;
-		this.hudLives.setText(`Towers ${towerCount}`).setColor(towerCount === 1 && !this.tutorialSystem ? '#e04a3f' : THEMES.minimal.phaserText);
+		this.hudLives.setText(`Towers ${towerCount}`).setColor(towerCount === 1 && !this.tutorialSystem ? '#e04a3f' : THEME.phaserText);
 		this.hudScore.setText(`Kills ${this.gameState.kills}`);
 		this.hudWave.setText(wave > 0 ? `Wave ${wave}` : '');
-		// On a small screen a long message needs this place
 		this.hudWave.setVisible(this.hudMessageText.x + this.hudMessageText.width < this.hudWave.x - this.hudWave.width);
 		this.hudEnergy.setText(`Energy ${this.gameState.energy}`);
 	}
 
 	private flashEnergyHUD(): void {
-		const T = THEMES.minimal;
+		const T = THEME;
 
 		playSound('denied');
-		// Invert colors
 		this.hudEnergy.setColor(T.bg);
 		this.hudEnergyBg.setVisible(true);
 
-		// Flip back after short delay
 		this.time.delayedCall(250, () => {
 			this.hudEnergy.setColor(T.phaserSuccess);
 			this.hudEnergyBg.setVisible(false);
@@ -722,12 +674,10 @@ export class Game extends Scene {
 		return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 	}
 
-	// ---- Game over ----
 	private showGameOver(isNew: boolean = false): void {
-		const T = THEMES.minimal;
+		const T = THEME;
 		const state = this.gameState;
 		const { width, height } = viewSize(this.cameras.main);
-		// A low window shows two columns even if they must shrink a little: one tall column would shrink more
 		const isWide = width >= 2 * COLUMN_WIDTH + 3 * RESULT_PADDING + COLUMN_GAP || width > height * 1.3;
 
 		if (isNew) this.gameOverAt = this.time.now;
@@ -777,7 +727,6 @@ export class Game extends Scene {
 		this.selectMenuRow(this.menuIndex);
 		const menuBottom = y;
 
-		// --- Results ---
 		const x = isWide ? COLUMN_WIDTH + 2 * RESULT_PADDING + COLUMN_GAP : left;
 		y = isWide ? 36 : menuBottom + 24;
 		const { squares, killsPerSquare } = getKillSquares(state.killsBy, MAX_SQUARES);
@@ -816,7 +765,6 @@ export class Game extends Scene {
 		const freeHeight = height - COMMAND_BAR_HEIGHT;
 		const scale = Math.min(1, width / panelWidth, freeHeight / panelHeight);
 		panel.setScale(scale).setPosition(Math.round((width - panelWidth * scale) / 2), Math.round((freeHeight - panelHeight * scale) / 2));
-		// As wide as the screen, so nothing behind it is cut in the middle of a word
 		background.setPosition(-panel.x / scale, 0).setSize(width / scale, panelHeight);
 		for (const item of panel.list) (item as GameObjects.Text).setScrollFactor(0);
 
@@ -840,7 +788,6 @@ export class Game extends Scene {
 		this.bestScoreText = kills > best ? 'New best on this device' : `Best on this device: ${best}`;
 	}
 
-	/** `:wq` during play: stop the game first, so the score is final and stays visible if it cannot be saved. */
 	private endGameAndSave(name?: string): void {
 		if (this.tutorialSystem) {
 			this.quitToDashboard();
@@ -873,14 +820,12 @@ export class Game extends Scene {
 		(window as any).__vimArenaQuit();
 	}
 
-
-	// ---- Side panel ----
 	private addPanelText(text: string | string[], color: string, x = 0, y = 0): GameObjects.Text {
 		return this.add.text(x, y, text, textStyle(16, color)).setScrollFactor(0).setDepth(42);
 	}
 
 	private updateRegistersUI(): void {
-		const T = THEMES.minimal;
+		const T = THEME;
 		const clipboard = this.towerSystem.clipboard;
 		const unnamed = clipboard.getUnnamed();
 		const entries = Array.from(clipboard.getRegisters(), ([register, entry]) => ({ keys: `"${register}p`, entry }))
@@ -896,7 +841,6 @@ export class Game extends Scene {
 				canPay: this.gameState.energy >= cost
 			};
 		});
-		// Creating text is slow, so this is redrawn only when a register, a price or what the player can pay has changed
 		const current = JSON.stringify(rows);
 		if (current === this.shownRegisters) return;
 		this.shownRegisters = current;
@@ -920,7 +864,6 @@ export class Game extends Scene {
 			y += height + 12;
 		}
 
-		// The list stays below the registers, however many there are
 		const [title, keys, meanings] = this.keyList;
 		title.setPosition(x, y + 8);
 		keys.setPosition(x, y + 36);

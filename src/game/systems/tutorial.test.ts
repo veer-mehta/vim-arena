@@ -14,7 +14,6 @@ const CELL_W = 16;
 const CELL_H = 16;
 const GUTTER = 80;
 
-/** The real game rules with Phaser's drawing left out. */
 function startTutorial() {
 	const shape = () => new Proxy({ x: 0, y: 0, width: 0, height: 0, alpha: 1 } as Record<string, unknown>, {
 		get: (target, key) => (key in target ? target[key as string] : () => shape()),
@@ -100,7 +99,7 @@ describe('tutorial', () => {
 		for (let i = 0; i < 12 && t.tutorial.title === 'DELETE TO KILL'; i++) t.press('w', 'd', 'w');
 
 		expect(t.tutorial.title).toBe('GRAB THE GOLD');
-		t.run(30); // it does not fade here
+		t.run(30);
 		t.press('4', 'j', 'w', 'w', 'd', 'w');
 		t.run(1);
 
@@ -166,7 +165,7 @@ describe('tutorial', () => {
 		t.run(5);
 		t.press(...':skip', 'Enter');
 		t.run(10);
-		expect(t.enemies.activeEnemies.length).toBe(1); // only the one to search for
+		expect(t.enemies.activeEnemies.length).toBe(1);
 	});
 
 	test('energy never runs out', () => {

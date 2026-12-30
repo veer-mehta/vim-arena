@@ -5,7 +5,6 @@ export interface CursorPos {
 	col: number;
 }
 
-/** `start` comes first in the text; `end` is included. `end` before `start` means an empty range. */
 export interface TextRange {
 	start: CursorPos;
 	end: CursorPos;

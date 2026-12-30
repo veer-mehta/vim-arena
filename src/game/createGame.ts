@@ -1,6 +1,5 @@
 import { AUTO, Game, Scale, Types } from 'phaser';
 
-/** Starts a game that fills `parent` and draws one canvas pixel per screen pixel. */
 export function createGame(parent: HTMLElement, scene: Types.Scenes.SceneType, mode?: string): Game {
 	const getSize = () => ({
 		width: Math.floor(parent.clientWidth * devicePixelRatio),
@@ -23,7 +22,6 @@ export function createGame(parent: HTMLElement, scene: Types.Scenes.SceneType, m
 		scene: [scene]
 	});
 
-	// Phaser's own resize mode ignores display scaling, which makes text blurry
 	const fit = () => {
 		const { width, height } = getSize();
 		const zoom = 1 / devicePixelRatio;
@@ -34,7 +32,6 @@ export function createGame(parent: HTMLElement, scene: Types.Scenes.SceneType, m
 	};
 	const observer = new ResizeObserver(fit);
 	observer.observe(parent);
-	// Moving to a screen with other scaling can leave the size in layout pixels unchanged
 	window.addEventListener('resize', fit);
 	game.events.once('destroy', () => {
 		observer.disconnect();

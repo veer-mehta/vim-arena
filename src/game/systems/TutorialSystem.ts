@@ -1,5 +1,5 @@
 import type { GameObjects, Scene } from 'phaser';
-import { THEMES } from '../../context/ThemeContext';
+import { THEME } from '../theme';
 import { GameState } from '../GameState';
 import { Enemy } from '../entities/Enemy';
 import { textStyle } from '../text';
@@ -26,14 +26,12 @@ interface Cell { row: number; col: number }
 
 interface Box { x: number; y: number; width: number; height: number }
 
-/** Keys pressed one after the other, and what they do. */
 type KeyHint = [keys: string[], meaning: string];
 
 interface Mission {
 	title: string;
 	text: string;
 	keys: KeyHint[];
-	/** Sets the scene and returns how far the player is; the mission ends when `done` reaches `total`. */
 	start: () => () => { done: number; total: number };
 }
 
@@ -50,12 +48,10 @@ interface TutorialGame {
 	onFinish: () => void;
 }
 
-/** The share of the way to go in one frame, so that movement slows down as it arrives. */
 function getGlide(delta: number): number {
 	return 1 - Math.exp(-delta / 90);
 }
 
-/** Teaches the game by playing it: every mission is something the player also does in a real game. */
 export class TutorialSystem {
 	public title: string = '';
 	public searchLetter: string = '';
@@ -63,7 +59,6 @@ export class TutorialSystem {
 
 	private step: number = 0;
 	private panelWidth: number = PANEL_WIDTH;
-	/** How much of the tutorial is done, from 0 to 1, as the bar shows it. */
 	private barShare: number = 0;
 	private isStepDone: boolean = false;
 	private getProgress: () => { done: number; total: number } = () => ({ done: 0, total: 1 });
@@ -71,7 +66,6 @@ export class TutorialSystem {
 	private panel: GameObjects.Rectangle;
 	private barTrack: GameObjects.Rectangle;
 	private bar: GameObjects.Rectangle;
-	/** Everything in the panel that changes with the step, so it can fade as one. */
 	private content: GameObjects.Container;
 	private titleText: GameObjects.Text;
 	private bodyText: GameObjects.Text;
@@ -80,17 +74,14 @@ export class TutorialSystem {
 	private hintParts: Array<GameObjects.Rectangle | GameObjects.Text> = [];
 	private dots: GameObjects.Rectangle[] = [];
 	private dotsDone: number = 0;
-	/** Covers the arena while the next step is set up. */
 	private veil: GameObjects.Rectangle;
-	/** Glides to what the player should reach next. */
 	private frame: GameObjects.Rectangle;
 	private frameBox: Box | null = null;
-	/** Something other than a target that the frame should point at. */
 	private highlight: Box | null = null;
 
 	constructor(private scene: Scene, private game: TutorialGame) {
 		const { add } = scene;
-		const { phaserBg, phaserBgPanel } = THEMES.minimal;
+		const { phaserBg, phaserBgPanel } = THEME;
 		const addBar = (color: number, depth: number) => add.rectangle(0, 0, 1, 1, color).setOrigin(0, 0).setScrollFactor(0).setDepth(depth);
 		this.veil = addBar(phaserBg, 39);
 		this.panel = addBar(phaserBgPanel, 60);
@@ -149,7 +140,6 @@ export class TutorialSystem {
 				let enemies: Enemy[] = [];
 				return () => {
 					const { combo } = this.game.state;
-					// Too slow: another try, on the same line
 					if (combo < COMBO_GOAL && enemies.every(enemy => enemy.isDead)) enemies = words.map(cell => this.addTarget(cell, 1));
 					return { done: Math.min(combo, COMBO_GOAL), total: COMBO_GOAL };
 				};
@@ -194,7 +184,7 @@ export class TutorialSystem {
 				const killsBefore = state.kills;
 				enemies.spawnEnabled = true;
 				return () => {
-					this.getTower(); // builds a new one if it was destroyed
+					this.getTower();
 					const total = enemies.waveSize;
 					const isBeaten = state.wave > 0 && enemies.isBreak;
 					return { done: isBeaten ? total : Math.min(total - 1, state.kills - killsBefore), total };
@@ -251,7 +241,6 @@ export class TutorialSystem {
 		}
 	];
 
-	/** Keeps the panel at the bottom of the play area; call again when the screen size changes. */
 	layout(): void {
 		const { right, bottom } = this.game.getPlayArea();
 		const left = this.game.gutterWidth;
@@ -270,7 +259,6 @@ export class TutorialSystem {
 		this.placeDots();
 	}
 
-	/** Call before the engine handles the key: the Enter that ends a command must not start the game. */
 	handleKeyDown(event: KeyboardEvent): void {
 		for (const { key, light } of this.hints) {
 			if (key !== event.key) continue;
@@ -281,11 +269,9 @@ export class TutorialSystem {
 		if (this.step === this.missions.length && event.key === 'Enter' && this.game.engine.mode === 'NORMAL') this.game.onFinish();
 	}
 
-	/** Call every frame. */
 	update(delta: number): void {
 		const isPlaying = !this.isStepDone && this.step < this.missions.length;
 		if (isPlaying) {
-			// Nobody should get stuck here for lack of energy
 			if (this.game.state.energy < 20) this.game.state.energy = 100;
 
 			const { done, total } = this.getProgress();
@@ -333,7 +319,6 @@ export class TutorialSystem {
 		this.scene.tweens.add({ targets: [this.veil, this.content], alpha: (target: unknown) => (target === this.veil ? 1 : 0), delay: NEXT_STEP_DELAY_MS - FADE_MS, duration: FADE_MS });
 
 		this.scene.time.delayedCall(NEXT_STEP_DELAY_MS, () => {
-			// Whatever a skipped step left behind
 			for (const marker of this.markers) this.removeMarker(marker.box);
 			this.markers = [];
 			this.game.enemies.spawnEnabled = false;
@@ -342,8 +327,6 @@ export class TutorialSystem {
 			this.startStep(this.step + 1);
 		});
 	}
-
-	// ---- Panel ----
 
 	private addToContent(...items: Array<GameObjects.Rectangle | GameObjects.Text>): void {
 		for (const item of items) item.setScrollFactor(0);
@@ -356,7 +339,6 @@ export class TutorialSystem {
 		this.bodyText.setText(text);
 	}
 
-	/** Draws the keys as key caps, which light up when they are pressed. */
 	private showKeys(hints: KeyHint[]): void {
 		for (const part of this.hintParts) {
 			this.scene.tweens.killTweensOf(part);
@@ -385,7 +367,6 @@ export class TutorialSystem {
 		this.addToContent(...this.hintParts);
 	}
 
-	/** One small square for each thing to do. */
 	private showDots(done: number, total: number): void {
 		if (this.dots.length !== total) {
 			for (const dot of this.dots) dot.destroy();
@@ -407,7 +388,6 @@ export class TutorialSystem {
 		this.dots.forEach((dot, i) => dot.setPosition(right - (this.dots.length - 1 - i) * (DOT_SIZE + 4), 28));
 	}
 
-	/** Small squares fly up from the panel. */
 	private celebrate(): void {
 		for (let i = 0; i < 24; i++) {
 			const x = this.panel.x + Math.random() * this.panelWidth;
@@ -419,8 +399,6 @@ export class TutorialSystem {
 		}
 	}
 
-	// ---- The frame around the next target ----
-
 	private getBox(row: number, col: number, width: number, height: number): Box {
 		const { gutterWidth, cellWidth, cellHeight } = this.game;
 		return { x: gutterWidth + col * cellWidth, y: row * cellHeight, width: width * cellWidth, height: height * cellHeight };
@@ -431,7 +409,6 @@ export class TutorialSystem {
 		const { engine, bonus, enemies } = this.game;
 		const targets = [
 			...this.markers.map(({ row, col }) => ({ row, col, length: 1 })),
-			// Attackers move, and running after one of many would only confuse
 			...enemies.activeEnemies.filter(enemy => enemy.frozen && !enemy.isDead).map(enemy => enemy.cells)
 		];
 		if (bonus.word) targets.push({ row: bonus.word.row, col: bonus.word.col, length: bonus.word.text.length });
@@ -459,8 +436,6 @@ export class TutorialSystem {
 		this.frame.setPosition(box.x - 4, box.y - 4).setSize(box.width + 8, box.height + 8);
 	}
 
-	// ---- Building blocks for missions ----
-
 	private placeCursor({ row, col }: Cell): void {
 		const { engine } = this.game;
 		engine.setMode('NORMAL');
@@ -484,7 +459,6 @@ export class TutorialSystem {
 
 	private collectMarkers(): void {
 		const { cursorRow, cursorCol } = this.game.engine;
-		// One column of tolerance: a held key can move two columns in a slow frame
 		const isReached = (marker: Cell) => marker.row === cursorRow && Math.abs(marker.col - cursorCol) <= 1;
 		for (const marker of this.markers.filter(isReached)) this.removeMarker(marker.box);
 		this.markers = this.markers.filter(marker => !isReached(marker));
@@ -495,7 +469,6 @@ export class TutorialSystem {
 		this.scene.tweens.add({ targets: box, alpha: 0, scale: 3, duration: 250, onComplete: () => box.destroy() });
 	}
 
-	/** An enemy that stands still. */
 	private addTarget(cell: Cell, hp: number): Enemy {
 		const { x, y } = this.getCenter(cell.row, cell.col);
 		const enemy = this.game.enemies.addEnemy(x, y, 0, hp);
@@ -507,7 +480,6 @@ export class TutorialSystem {
 		return () => ({ done: enemies.filter(enemy => enemy.isDead).length, total: enemies.length });
 	}
 
-	/** The start of the nth words on a row, counted from 0. */
 	private getWords(row: number, indexes: number[]): Cell[] {
 		const words: Cell[] = [];
 		let cell = { row, col: 0 };
@@ -522,7 +494,6 @@ export class TutorialSystem {
 		return this.game.towers.activeTowers.filter(tower => tower.type.damage > 0).length;
 	}
 
-	/** A tower to work with, also if the player skipped building one or lost it. */
 	private getTower() {
 		if (this.countTowers() === 0) {
 			this.game.state.energy = Math.max(100, this.game.state.energy);

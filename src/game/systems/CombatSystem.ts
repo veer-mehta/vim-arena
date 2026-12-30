@@ -19,12 +19,11 @@ export class CombatSystem {
         this.gameState = gameState;
         this.towerSystem = towerSystem;
 
-        // Register educational hooks
         const ts = this.towerSystem as any;
         const vim = ts.vim;
         if (vim) {
             vim.onAction = (action: string, start: any, end: any) => this.handleVimAction(action, start, end);
-            vim.onMotion = (type: string, from: any, to: any) => this.handleVimMotion(type, from, to);
+            vim.onMotion = (_type: string, from: any, to: any) => this.handleVimMotion(from, to);
             vim.onSearch = (query: string) => this.handleVimSearch(query);
         }
     }
@@ -32,19 +31,14 @@ export class CombatSystem {
     update(delta: number, enemies: Enemy[]): void {
         this.currentEnemies = enemies;
         const towers = this.towerSystem.activeTowers;
-        // Cast through any to access private vim/gutter/font fields on TowerSystem
         const ts = this.towerSystem as any;
-        const dt = delta / 1000;
         const vim = ts.vim;
 
-        // Character-collision: enemies chip away at buffer text and take minor damage
         if (vim?.lines) {
             for (const e of enemies) {
                 if (e.isDead) continue;
-                const col = Math.floor((e.x - ts.gutterWidth) / ts.fontWidth);
                 const row = Math.floor(e.y / ts.fontHeight);
                 if (row >= 0 && row < vim.lines.length) {
-                    const line: string = vim.lines[row];
                 const rMin = Math.max(0, Math.floor((e.y - 5) / ts.fontHeight));
                 const rMax = Math.min(vim.lines.length - 1, Math.floor((e.y + 5) / ts.fontHeight));
                 const cMin = Math.max(0, Math.floor((e.x - 5 - ts.gutterWidth) / ts.fontWidth));
@@ -73,7 +67,6 @@ export class CombatSystem {
             }
         }
 
-        // Towers fire at enemies
         for (const tower of towers) {
             if (!tower.canFire() || tower.type.damage <= 0) continue;
 
@@ -95,7 +88,6 @@ export class CombatSystem {
                 continue;
             }
 
-            // Single-target: find nearest in range with predictive lead
             let nearest: Enemy | null = null;
             let nearestDist = Infinity;
             for (const e of enemies) {
@@ -130,33 +122,27 @@ export class CombatSystem {
             }
         }
 
-        // Update projectiles
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
             this.projectiles[i].update(delta, enemies);
             if (this.projectiles[i].isDead) this.projectiles.splice(i, 1);
         }
 
-        // Collision: enemies attack the nearest tower they touch and are destroyed
         for (const e of enemies) {
             if (e.isDead) continue;
             for (const tower of towers) {
                 if (tower.isDead) continue;
                 if (Math.hypot(e.x - tower.worldX, e.y - tower.worldY) <= MELEE_RANGE) {
-                    // Deal damage to tower
                     this.towerSystem.towerTakeDamage(tower, e.attackDamage);
                     if (!tower.isDead) playSound('towerHit');
                     
-                    // Kill the enemy on impact
-                    if (e.takeDamage(e.hp + 1)) this.gameState.addKill('crash'); // Ensure it dies
+                    if (e.takeDamage(e.hp + 1)) this.gameState.addKill('crash');
                     
-                    // Break so this enemy doesn't hit multiple towers in one frame
                     break;
                 }
             }
         }
     }
 
-    /** Lights up the cells an action hits. */
     private flashCells(from: { row: number; col: number }, to: { row: number; col: number }, color: number): void {
         const ts = this.towerSystem as any;
         const cells = this.scene.add.rectangle(
@@ -172,7 +158,6 @@ export class CombatSystem {
     private handleVimAction(action: string, start: { row: number; col: number }, end: { row: number; col: number }): void {
         if (action !== 'delete' && action !== 'change') return;
 
-        const ts = this.towerSystem as any;
         this.flashCells(start, end, 0xb32d2d);
 
         for (const e of this.currentEnemies) {
@@ -180,28 +165,23 @@ export class CombatSystem {
             const { row, col, length } = e.cells;
 
             if (row >= start.row && row <= end.row && col + length > start.col && col <= end.col) {
-                if (e.takeDamage(10)) this.gameState.addKill('player'); // Massive damage for tactical deletions
+                if (e.takeDamage(10)) this.gameState.addKill('player');
             }
         }
     }
 
-    private handleVimMotion(type: string, from: { row: number; col: number }, to: { row: number; col: number }): void {
-        // "Motion Dash": Damage enemies in the path of the cursor
-        const ts = this.towerSystem as any;
-        
-        // Only a move along one row hits anything
+    private handleVimMotion(from: { row: number; col: number }, to: { row: number; col: number }): void {
         if (from.row === to.row) this.flashCells(from, to, 0xffffff);
 
         for (const e of this.currentEnemies) {
             if (e.isDead) continue;
             const { row, col, length } = e.cells;
 
-            // Simple path check: if it's a single line motion
             if (from.row === to.row && row === from.row) {
                 const minC = Math.min(from.col, to.col);
                 const maxC = Math.max(from.col, to.col);
                 if (col + length > minC && col <= maxC) {
-                    if (e.takeDamage(1)) this.gameState.addKill('player'); // Dash damage
+                    if (e.takeDamage(1)) this.gameState.addKill('player');
                 }
             }
         }
@@ -212,7 +192,6 @@ export class CombatSystem {
         const ts = this.towerSystem as any;
         const vim = ts.vim;
 
-        // "Search & Teleport": jump to the enemy with exactly this label, or else one that contains it
         const targets = this.currentEnemies.filter(e => !e.isDead && e.label);
         const e = targets.find(enemy => enemy.label === query) ?? targets.find(enemy => enemy.label!.includes(query));
         if (!e) return;
@@ -220,14 +199,12 @@ export class CombatSystem {
         const { row, col } = e.cells;
         this.flashCells({ row, col }, { row, col: col + e.cells.length - 1 }, 0xe6b800);
 
-        // The enemy may still be outside the map
         vim.cursorCol = Math.max(0, col);
         vim.cursorRow = Math.max(0, row);
         vim.triggerCursorMoved();
 
         if (e.takeDamage(10)) this.gameState.addKill('player');
 
-        // Phaser multiplies the distance by the zoom twice
         const cam = this.scene.cameras.main;
         cam.shake(100, 0.005 / cam.zoom ** 2);
     }

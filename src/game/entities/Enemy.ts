@@ -49,13 +49,11 @@ export class Enemy {
 		this.targetY = y;
 	}
 
-	/** The text shown on the enemy, which /text searches for: one letter, or the word of a boss. */
 	setLabel(text: string): void {
 		this.label = text;
 		this.body.setText(text);
 	}
 
-	/** The cells it covers. A boss covers one for each letter it has left. */
 	get cells(): { row: number; col: number; length: number } {
 		const length = this.isBoss ? Math.max(1, this.label!.length) : 1;
 		return {
@@ -69,7 +67,6 @@ export class Enemy {
 		if (this.isDead) return true;
 		this.hp = Math.max(0, this.hp - amount);
 
-		// A flash that is still running would become the state this one returns to
 		this.scene.tweens.killTweensOf(this.body);
 		this.body.setAlpha(1);
 		if (this.hp > 0) this.scene.tweens.add({ targets: this.body, alpha: this.isBoss ? 0.6 : 0.2, duration: 50, yoyo: true });
@@ -81,7 +78,6 @@ export class Enemy {
 		} else if (this.isBoss) {
 			const { col } = this.cells;
 			this.setLabel(this.word.slice(0, Math.ceil(this.hp / this.maxHp * this.word.length)));
-			// Letters go from the end; the first one stays where the player is hitting it
 			this.x += (col - this.cells.col) * this.fontWidth;
 		}
 		return this.isDead;
@@ -101,18 +97,15 @@ export class Enemy {
 
 		if (this.attackCooldown > 0) this.attackCooldown -= delta;
 
-		// Target grid position
 		const { row, col } = this.cells;
 		const targetGX = this.gutterWidth + col * this.fontWidth;
 		const targetGY = row * this.fontHeight + this.fontHeight / 2;
 
-		// Fast interpolation for "buggy" look
 		const lerpFactor = 1 - Math.pow(0.00000001, dt);
 		this.body.x += (targetGX - this.body.x) * lerpFactor;
 		this.body.y += (targetGY - this.body.y) * lerpFactor;
 	}
 
-	/** Breaks into small squares that fly apart. */
 	private burst(): void {
 		const count = this.isBoss ? 24 : 5;
 		for (let i = 0; i < count; i++) {

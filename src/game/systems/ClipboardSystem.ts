@@ -3,7 +3,7 @@ import { GameState } from '../GameState';
 
 const COPY_COST = 5;
 
-export interface ClipboardEntry {
+interface ClipboardEntry {
 	towerType: TowerType;
 	pattern: string[];
 	baseEnergyCost: number;
@@ -40,7 +40,6 @@ export class ClipboardSystem {
 
 	private cropPattern(p: string[]): string[] {
 		if (p.length === 0) return [];
-		// Remove empty rows from top/bottom
 		let top = 0;
 		while (top < p.length && p[top].trim() === '') top++;
 		let bottom = p.length - 1;
@@ -48,7 +47,6 @@ export class ClipboardSystem {
 		if (top > bottom) return [];
 
 		const rows = p.slice(top, bottom + 1);
-		// Find min leading spaces and max end across all non-empty rows
 		let minLeading = Infinity;
 		let maxEnd = 0;
 		for (const row of rows) {
@@ -72,7 +70,6 @@ export class ClipboardSystem {
 		});
 	}
 
-	/** Stores a pattern for pasting. Copying costs energy; text the player cut out is already theirs. */
 	yankPattern(pattern: string[], register: string, isCut: boolean): boolean {
 		const croppedYank = this.cropPattern(pattern);
 		if (croppedYank.length === 0) return false;
@@ -84,7 +81,6 @@ export class ClipboardSystem {
 			return croppedT.every((line, i) => line === croppedYank[i]);
 		});
 
-		// Towers have blank side columns, which cropping removes; without them the copy would not work as a tower
 		const padded = croppedYank.map(line => ` ${line} `);
 		const hasTower = Object.values(TOWER_TYPES).some(t =>
 			padded.some((line, row) => [...line].some((_, col) => isPatternAt(padded, row, col, t.pattern)))

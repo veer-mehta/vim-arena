@@ -1,6 +1,5 @@
 type Note = [from: number, to: number, ms: number];
 
-// Pitch of each note at its start and end, and its length. Made in code, so there is nothing to download.
 const SOUNDS = {
 	shot: { shape: 'square', volume: 0.012, notes: [[880, 440, 40]] },
 	kill: { shape: 'square', volume: 0.04, notes: [[330, 110, 90]] },
@@ -18,10 +17,9 @@ const SOUNDS = {
 	march: { shape: 'triangle', volume: 0.09, notes: [[110, 100, 90]] }
 } satisfies Record<string, { shape: OscillatorType; volume: number; notes: Note[] }>;
 
-export type SoundName = keyof typeof SOUNDS;
+type SoundName = keyof typeof SOUNDS;
 
 const MUTED_KEY = 'vim_arena_muted';
-// Many enemies can die in one frame, which would only add up to noise
 const MIN_GAP_MS = 45;
 
 let context: AudioContext | null = null;
@@ -41,7 +39,6 @@ function getMuted(): boolean {
 	return isMuted;
 }
 
-/** Returns true if the sound is now off. */
 export function toggleMute(): boolean {
 	isMuted = !getMuted();
 	try {
@@ -52,16 +49,13 @@ export function toggleMute(): boolean {
 	return isMuted;
 }
 
-/** For scenes that only decorate a page. */
 export function setSoundPaused(paused: boolean): void {
 	isPaused = paused;
 }
 
-/** `semitones` moves the pitch up or down. */
 export function playSound(name: SoundName, semitones = 0): void {
 	if (isPaused || typeof AudioContext === 'undefined' || getMuted()) return;
 	context ??= new AudioContext();
-	// Browsers allow sound only after the first key press or click; until then nothing is queued up
 	if (context.state !== 'running') {
 		context.resume().catch(e => console.error('Failed to start the sound', e));
 		return;

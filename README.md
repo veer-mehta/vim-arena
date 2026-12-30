@@ -1,8 +1,6 @@
 # Vim Arena
 
-Vim Arena is tower defense game, where you navigate, build, and defend using Vim Motions and modes.
-
-This is the itch.io version: it runs without a server and keeps the scores on the player's device. The website version, with Google sign-in and a shared leaderboard, is on the `master` branch.
+Vim Arena is a tower defense game where you navigate, build, and defend using Vim Motions and modes.
 
 ---
 
@@ -54,7 +52,6 @@ src/
 │   ├── systems/     # Combat, AI, Economy, Walls
 │   ├── vim/         # Bespoke Vim Command Parser
 ├── pages/           # Minimalist UI (Dashboard, Leaderboard)
-├── context/         # Shared State Architecture
 └── main.tsx         # System Entry
 ```
 

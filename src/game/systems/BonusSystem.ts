@@ -8,14 +8,11 @@ export const BONUS_ENERGY = 20;
 const PAUSE_MS = 9_000;
 const LIFETIME_MS = 11_000;
 const BLINK_MS = 3_000;
-/** Closer words would be no challenge. */
 const MIN_DISTANCE = 10;
 
 interface Word { row: number; col: number; text: string }
 
-/** Now and then a word turns to gold. Deleting it before it fades gives energy. */
 export class BonusSystem {
-	/** Off in the tutorial, which places a word itself; that one does not fade. */
 	public spawnEnabled: boolean = true;
 	public word: Word | null = null;
 
@@ -65,7 +62,6 @@ export class BonusSystem {
 		this.timeLeft = PAUSE_MS;
 	}
 
-	/** A random background word in view, or null if this row has none that fits. */
 	private findWord(): Word | null {
 		const view = this.vim.getViewport?.();
 		if (!view) return null;

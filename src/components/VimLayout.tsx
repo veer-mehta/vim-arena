@@ -10,7 +10,6 @@ interface VimLayoutProps {
     statusShortcuts: string;
     bodyRef?: React.Ref<HTMLDivElement>;
     gutterLineHeight?: number;
-    transparentBg?: boolean;
 }
 
 export function VimLayout({
@@ -22,16 +21,14 @@ export function VimLayout({
     filename,
     statusShortcuts,
     bodyRef,
-    gutterLineHeight = 28,
-    transparentBg = false
+    gutterLineHeight = 28
 }: VimLayoutProps) {
     const isCommand = vimMode === 'COMMAND' || vimMode === 'SEARCH';
     const modeColor = isCommand ? 'var(--yellow)' : 'var(--accent)';
 
     return (
-        <div className="page" style={transparentBg ? { background: 'transparent' } : {}}>
-            <div className="vim-editor" style={transparentBg ? { background: 'transparent' } : {}}>
-                {/* ── Gutter ── */}
+        <div className="page">
+            <div className="vim-editor">
                 <div className="vim-main">
                     <div className="vim-gutter">
                         {Array.from({ length: gutterLines }).map((_, i) => (
@@ -39,7 +36,6 @@ export function VimLayout({
                         ))}
                     </div>
 
-                    {/* ── Body ── */}
                     <div ref={bodyRef} className="vim-body" style={{ padding: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                         {children}
                         <div style={{
@@ -58,7 +54,6 @@ export function VimLayout({
                     </div>
                 </div>
 
-                {/* ── Status bar ── */}
                 <div className="vim-statusline" style={{ 
                     height: '32px', 
                     padding: 0, 
@@ -96,7 +91,6 @@ export function VimLayout({
                     </div>
                 </div>
 
-                {/* ── Command line ── */}
                 <div className="vim-commandline" style={{ 
                     height: '36px', 
                     background: 'var(--bg-panel)',

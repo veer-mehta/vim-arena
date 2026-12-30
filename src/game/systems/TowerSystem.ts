@@ -93,7 +93,6 @@ export class TowerSystem {
 
         this.writePatternToBuffer(col, row, towerType.pattern);
 
-        // Finds the new tower; pasted text that is no tower stays plain text, as if it had been typed
         this.vim.onRenderAll?.();
         this.scanAll();
     }
@@ -104,7 +103,6 @@ export class TowerSystem {
         return Array.from(this.towers.values()).filter(t => !t.isDead);
     }
 
-    /** Returns true if the buffer cell (col, row) is part of any live tower's pattern. */
     public isPartOfTower(col: number, row: number): boolean {
         return this.occupiedTowerCells.has(cellKey(row, col));
     }
@@ -117,7 +115,6 @@ export class TowerSystem {
         }
     }
 
-    /** Call after removing a tower. Towers can overlap, so its cells may still belong to another one. */
     private rebuildTowerCells(): void {
         this.occupiedTowerCells.clear();
         for (const tower of this.towers.values()) this.registerTowerCells(tower.col, tower.row, tower.type.pattern);
@@ -131,7 +128,6 @@ export class TowerSystem {
         const lines = this.vim.lines;
         const shootingBefore = this.countShootingTowers();
 
-        // Remove towers whose pattern no longer matches the buffer
         for (const [key, tower] of this.towers) {
             const patternLine = tower.type.pattern[row - tower.row];
             if (patternLine === undefined) continue;
@@ -142,7 +138,6 @@ export class TowerSystem {
             this.onTowerDeletedByEdit?.(tower.type.name, tower.col, tower.row);
         }
 
-        // Find new towers this row is part of
         for (const type of Object.values(TOWER_TYPES)) {
             type.pattern.forEach((patternLine, r) => {
                 const top = row - r;
@@ -157,7 +152,6 @@ export class TowerSystem {
         if (shootingBefore !== shootingAfter) this.gameState.setTowerCount(shootingAfter);
     }
 
-    /** Background words can look like part of a tower, so its characters must come from the player. */
     private isBuiltAt(col: number, row: number, pattern: string[]): boolean {
         return isPatternAt(this.vim.lines, row, col, pattern) && pattern.every((patternLine, r) =>
             [...patternLine].every((char, c) => char === ' ' || !this.vim.isBackground(row + r, col + c))
@@ -171,7 +165,7 @@ export class TowerSystem {
         const y = row * this.fontHeight + height / 2;
         this.registerTowerCells(col, row, type.pattern);
         this.towers.set(`${col},${row}`, new Tower(
-            this.scene, col, row, x, y, type, width, height, this.gutterWidth, this.fontWidth, this.fontHeight, col, row
+            this.scene, col, row, x, y, type, this.gutterWidth, this.fontWidth, this.fontHeight, col, row
         ));
         this.onTowerCreated?.(type.name, col, row);
     }
@@ -184,11 +178,9 @@ export class TowerSystem {
         if (!tower.takeDamage(amount)) return;
         playSound('towerLost');
 
-        // Before the text changes, or the scan would take this for a tower the player deleted
         this.towers.delete(`${tower.col},${tower.row}`);
         this.rebuildTowerCells();
 
-        // The ruins become background text, except for letters another tower also uses
         tower.type.pattern.forEach((line, r) => {
             const row = tower.row + r;
             for (let c = 0; c < line.length; c++) {
