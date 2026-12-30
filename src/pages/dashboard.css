@@ -21,7 +21,12 @@
 .dash-name {
     padding: 0 24px;
     font: 24px/32px var(--pixel);
-    overflow-wrap: anywhere;
+}
+
+/* The title of the game */
+.dash-menu .dash-name {
+    font-size: 40px;
+    line-height: 48px;
 }
 
 .dash-best {

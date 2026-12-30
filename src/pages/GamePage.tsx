@@ -1,33 +1,24 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import type { Game } from 'phaser';
 import { createGame } from '../game/createGame';
 import { loadFonts } from '../game/text';
 import { Game as MainGame } from '../game/scenes/Game';
 
 export default function GamePage({ mode }: { mode?: string }) {
-    const { user, isLoading } = useAuth();
     const navigate = useNavigate();
     const gameRef = useRef<Game | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        if (!isLoading && !user) {
-            navigate('/', { replace: true });
-            return;
-        }
-    }, [user, isLoading, navigate]);
-
-    useEffect(() => {
-        if (isLoading || !user || !containerRef.current) return;
+        if (!containerRef.current) return;
 
         (window as any).__vimArenaQuit = () => {
             if (gameRef.current) {
                 gameRef.current.destroy(true);
                 gameRef.current = null;
             }
-            navigate('/dashboard');
+            navigate('/');
         };
 
         (window as any).__vimArenaPlay = () => navigate('/play');
@@ -52,9 +43,7 @@ export default function GamePage({ mode }: { mode?: string }) {
                 gameRef.current = null;
             }
         };
-    }, [isLoading, user, navigate, mode]);
-
-    if (isLoading || !user) return null;
+    }, [navigate, mode]);
 
     return <div ref={containerRef} id="game-container" />;
 }

@@ -9,11 +9,10 @@ import { BonusSystem } from '../systems/BonusSystem';
 import { PANEL_HEIGHT as TUTORIAL_HEIGHT, TutorialSystem } from '../systems/TutorialSystem';
 import { addGridText, matchScreenResolution, measureCell, textStyle, viewSize } from '../text';
 import { THEMES } from '../../context/ThemeContext';
-import { apiFetch } from '../../api';
 import { count } from '../../format';
 import { getKillSquares } from '../killSquares';
 import { getTip } from '../tips';
-import { loadBestScore, saveBestScore } from '../bestScore';
+import { loadBestScore, loadPlayerName, saveBestScore, saveScore, toPlayerName } from '../scores';
 import { playSound, toggleMute } from '../sound';
 
 const SCROLLOFF_ROWS = 5;
@@ -123,7 +122,6 @@ export class Game extends Scene {
 	private menuIndex: number = 0;
 	private gameOverAt: number = 0;
 	private revealTween?: Tweens.Tween;
-	private isSaving: boolean = false;
 
 	/** Phaser reuses this object on restart, so everything a finished game left behind must be cleared. */
 	init() {
@@ -135,7 +133,6 @@ export class Game extends Scene {
 		this.shownRegisters = '';
 		this.gameOverCommand = '';
 		this.menuIndex = 0;
-		this.isSaving = false;
 		this.tutorialSystem = undefined;
 	}
 
@@ -264,11 +261,7 @@ export class Game extends Scene {
 		this.engine.onQuit = () => this.quitToDashboard();
 		this.engine.onSaveQuit = name => this.endGameAndSave(name);
 		this.engine.onLeaderboard = () => {
-			if ((window as any).__vimArenaLeaderboard) {
-				(window as any).__vimArenaLeaderboard();
-			} else {
-				window.location.pathname = '/leaderboard';
-			}
+			(window as any).__vimArenaLeaderboard();
 		};
 
 		this.engine.onUltimate = () => {
@@ -361,7 +354,6 @@ export class Game extends Scene {
 		this.events.once('shutdown', () => listeners.abort());
 		this.events.once('destroy', () => listeners.abort());
 		window.addEventListener('keydown', event => {
-			if (this.isSaving) return;
 			if (this.gameState.isGameOver) {
 				this.handleGameOverKey(event);
 				return;
@@ -405,7 +397,7 @@ export class Game extends Scene {
 	private runGameOverCommand(): void {
 		const save = SAVE_COMMAND.exec(this.gameOverCommand.trimEnd());
 		if (save) {
-			this.saveScore(save[1] === 'wq', save[2]);
+			this.saveAndGo(save[1] === 'wq', save[2]);
 		} else if (this.gameOverCommand === ':q' || this.gameOverCommand === ':q!') {
 			this.quitToDashboard();
 		} else if (this.gameOverCommand === ':e!') {
@@ -425,7 +417,7 @@ export class Game extends Scene {
 		});
 	}
 
-	/** A guest still has to type a name, so saving only starts the command. */
+	/** The first save still needs a name, so it only starts the command. */
 	private chooseMenuRow(): void {
 		const { command } = this.menuRows[this.menuIndex];
 		const needsName = command.endsWith(' name');
@@ -443,8 +435,7 @@ export class Game extends Scene {
 		let hint = cmd ? 'Type a command + Enter' : 'j/k and Enter';
 		if (cmd === ':w ' || cmd === ':wq ') hint = 'Type a name + Enter';
 		else if (save) {
-			const name = save[2] ? ` as ${this.getSaveName(save[2])}` : '';
-			hint = `Enter: save${name}, ${save[1] === 'wq' ? 'leave' : 'play again'}`;
+			hint = `Enter: save as ${toPlayerName(save[2])}, ${save[1] === 'wq' ? 'leave' : 'play again'}`;
 		}
 		else if (cmd === ':e!') hint = 'Enter: play again, no save';
 		else if (cmd === ':q' || cmd === ':q!') hint = 'Enter: leave, no save';
@@ -468,7 +459,7 @@ export class Game extends Scene {
 			if (this.cursorBlinkTimer > 530) {
 				this.cursorBlinkTimer = 0;
 				this.cursorVisible = !this.cursorVisible;
-				this.gameOverCmdCursor.setVisible(this.cursorVisible && !this.isSaving);
+				this.gameOverCmdCursor.setVisible(this.cursorVisible);
 			}
 			return;
 		}
@@ -764,16 +755,15 @@ export class Game extends Scene {
 		const killsText = addText(left, 72, '', T.phaserWarning, 40);
 		addText(left, 128, this.bestScoreText, T.phaserTextDim);
 
-		const isGuest = !(window as any).googlePlayerName;
+		const needsName = loadPlayerName() === '';
 		let y = 176;
 		this.menuRows = [
-			[isGuest ? ':w name' : ':w', 'Save, play again'], [isGuest ? ':wq name' : ':wq', 'Save, leave'],
+			[needsName ? ':w name' : ':w', 'Save, play again'], [needsName ? ':wq name' : ':wq', 'Save, leave'],
 			[':e!', 'Play again'], [':q!', 'Leave']
 		].map(([command, meaning], i) => {
 			const bar = addRect(0, y, COLUMN_WIDTH + 2 * RESULT_PADDING, MENU_ROW_HEIGHT, T.phaserBg).setInteractive({ useHandCursor: true });
 			bar.on('pointerover', () => this.selectMenuRow(i));
 			bar.on('pointerdown', () => {
-				if (this.isSaving) return;
 				this.selectMenuRow(i);
 				this.chooseMenuRow();
 			});
@@ -850,7 +840,7 @@ export class Game extends Scene {
 		this.bestScoreText = kills > best ? 'New best on this device' : `Best on this device: ${best}`;
 	}
 
-	/** `:wq` during play: stop the game first, so the score is final and a failed save can be retried. */
+	/** `:wq` during play: stop the game first, so the score is final and stays visible if it cannot be saved. */
 	private endGameAndSave(name?: string): void {
 		if (this.tutorialSystem) {
 			this.quitToDashboard();
@@ -860,48 +850,27 @@ export class Game extends Scene {
 		this.gameOverCommand = name ? `:wq ${name}` : ':wq';
 		this.updateBestScore();
 		this.showGameOver(true);
-		this.saveScore(true, name);
+		this.saveAndGo(true, name);
 	}
 
-	private getSaveName(customName?: string): string {
-		const name: string = customName || (window as any).googlePlayerName || 'GUEST';
-		return name.substring(0, 10).toUpperCase();
-	}
-
-	private async saveScore(quitAfter: boolean, customName?: string): Promise<void> {
-		this.isSaving = true;
-		this.gameOverCmdLine.setText('Saving...').setColor(THEMES.minimal.phaserWarning);
-		this.gameOverCmdCursor.setVisible(false);
-
+	private saveAndGo(quitAfter: boolean, name?: string): void {
 		try {
-			await apiFetch('/scores', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ playerName: this.getSaveName(customName), score: this.gameState.kills })
-			});
+			saveScore(name, this.gameState.kills);
 		} catch (e) {
 			console.error('Failed to save score', e);
-			this.isSaving = false;
-			this.updateGameOverCmdLine();
-			this.gameOverStatusText.setText('Not saved. Enter: retry, Esc: cancel');
+			this.gameOverStatusText.setText('This browser blocks saving');
 			return;
 		}
-
 		if (quitAfter) this.quitToDashboard();
 		else this.scene.restart();
 	}
 
 	private startRealGame() {
-		if ((window as any).__vimArenaPlay) (window as any).__vimArenaPlay();
-		else window.location.pathname = '/play';
+		(window as any).__vimArenaPlay();
 	}
 
 	private quitToDashboard() {
-		if ((window as any).__vimArenaQuit) {
-			(window as any).__vimArenaQuit();
-		} else {
-			window.location.pathname = '/dashboard';
-		}
+		(window as any).__vimArenaQuit();
 	}
 
 

@@ -2,7 +2,7 @@
 
 Vim Arena is tower defense game, where you navigate, build, and defend using Vim Motions and modes.
 
-[Live Game](https://vim-arena-five.vercel.app/)
+This is the itch.io version: it runs without a server and keeps the scores on the player's device. The website version, with Google sign-in and a shared leaderboard, is on the `master` branch.
 
 ---
 
@@ -62,31 +62,19 @@ src/
 
 ## Installation
 
-### 1. ENVIRONMENT
-Set up `.env` in root:
-```env
-VITE_GOOGLE_CLIENT_ID=your_id
-VITE_API_URL=http://localhost:3000
-```
-and `.env` in `server/` (on a host, set these as environment variables; never commit them):
-```env
-MONGODB_URI=your_mongodb_uri
-GOOGLE_CLIENT_ID=your_id
-# Proxies in front of the server, used for the request limit. Default 1; use 0 when there is none.
-TRUST_PROXY=0
-```
-
-### 2. DEPLOY_SERVER
-```bash
-cd server && npm install && npm start
-```
-
-### 3. DEPLOY_CLIENT
+### 1. RUN
 ```bash
 npm install && npm run dev
 ```
 
-### 4. TEST
+### 2. TEST
 ```bash
-npm test && npm test --prefix server
+npm test
 ```
+
+### 3. PUBLISH ON ITCH.IO
+```powershell
+npm run build
+Compress-Archive dist/* vim-arena.zip -Force
+```
+Upload `vim-arena.zip` to a project of the kind "HTML", tick "This file will be played in the browser", set the size to 1280 x 720 and turn on the fullscreen button.

@@ -1,28 +1,17 @@
 import { CSSProperties, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import { VimLayout } from '../components/VimLayout';
-import { apiFetch } from '../api';
 import { count } from '../format';
-import { loadBestScore } from '../game/bestScore';
+import { ScoreEntry, loadBestScore, loadScores } from '../game/scores';
 import './dashboard.css';
 import './leaderboard.css';
 
-interface ScoreEntry {
-    _id: string;
-    playerName: string;
-    score: number;
-    date: string;
-    isMe: boolean;
-}
-
 const COMMANDS = [
     { command: ':play', text: 'Enter the arena', path: '/play' },
-    { command: ':db', text: 'Go to the dashboard', path: '/dashboard' },
-    { command: ':dashboard', text: 'Go to the dashboard', path: '/dashboard' },
+    { command: ':db', text: 'Go to the dashboard', path: '/' },
+    { command: ':dashboard', text: 'Go to the dashboard', path: '/' },
     { command: ':tutorial', text: 'Learn it by playing', path: '/tutorial' },
-    { command: ':q', text: 'Go to the dashboard', path: '/dashboard' },
-    { command: ':q!', text: 'Log out', path: '/' }
+    { command: ':q', text: 'Go to the dashboard', path: '/' }
 ];
 const BUTTONS = COMMANDS.slice(0, 2);
 /** Squares in the row of the best player. */
@@ -57,11 +46,13 @@ function highlight(text: string, query: string) {
 
 export default function LeaderboardPage() {
     const navigate = useNavigate();
-    const { logout } = useAuth();
-    const [scores, setScores] = useState<ScoreEntry[]>([]);
-    const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
+    const [scores] = useState(loadScores);
     const [deviceBest] = useState(loadBestScore);
-    const [selected, setSelected] = useState(0);
+    // Start on your own score, or else on the first one to beat
+    const [selected, setSelected] = useState(() => {
+        const mine = scores.findIndex(entry => entry.isMe);
+        return mine !== -1 ? mine : Math.max(0, scores.filter(entry => entry.score >= deviceBest).length - 1);
+    });
     const [commandBuffer, setCommandBuffer] = useState('');
     const listRef = useRef<HTMLOListElement>(null);
 
@@ -70,8 +61,7 @@ export default function LeaderboardPage() {
 
     const runCommand = (command: string) => {
         const path = COMMANDS.find(item => item.command === command)?.path;
-        if (command === ':q!') logout();
-        if (path) navigate(path, { replace: command === ':q!' });
+        if (path) navigate(path);
     };
 
     const select = (index: number) => {
@@ -124,23 +114,6 @@ export default function LeaderboardPage() {
         return () => window.removeEventListener('keydown', listener);
     }, []);
 
-    useEffect(() => {
-        apiFetch('/scores')
-            .then(r => r.json())
-            .then((loaded: ScoreEntry[]) => {
-                setScores(loaded);
-                setStatus('loaded');
-                // Start on your own score, or else on the first one to beat
-                const mine = loaded.findIndex(entry => entry.isMe);
-                const ahead = loaded.filter(entry => entry.score >= deviceBest).length;
-                setSelected(mine !== -1 ? mine : Math.max(0, ahead - 1));
-            })
-            .catch(e => {
-                console.error('Failed to load scores', e);
-                setStatus('failed');
-            });
-    }, [deviceBest]);
-
     const mine = scores.findIndex(entry => entry.isMe);
     const best = Math.max(deviceBest, scores[mine]?.score ?? 0);
     const topScore = scores[0]?.score ?? 0;
@@ -179,14 +152,12 @@ export default function LeaderboardPage() {
                     </nav>
                 </div>
 
-                {status === 'loading' && <p className="board-note">Loading the scores...</p>}
-                {status === 'failed' && <p className="board-note">Could not load the scores. Try again later.</p>}
-                {status === 'loaded' && scores.length === 0 && <p className="board-note">No scores yet. Play a game to be the first.</p>}
+                {scores.length === 0 && <p className="board-note">No scores yet. Finish a game and save it to be the first.</p>}
 
                 <ol ref={listRef} className="board-list">
                     {scores.map((entry, i) => (
                         <li
-                            key={entry._id}
+                            key={i}
                             className={`board-row${entry.isMe ? ' is-me' : ''}${i === selected ? ' is-selected' : ''}`}
                             onMouseEnter={() => setSelected(i)}
                         >

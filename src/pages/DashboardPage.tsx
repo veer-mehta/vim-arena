@@ -1,30 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import { GameBackground } from '../components/GameBackground';
 import { VimLayout } from '../components/VimLayout';
-import { ApiError, apiFetch } from '../api';
 import { count } from '../format';
-import { loadBestScore } from '../game/bestScore';
+import { ScoreEntry, loadBestScore, loadScores } from '../game/scores';
 import { TOWER_TYPES, TowerType, getBaseCost } from '../game/entities/TowerTypes';
 import './dashboard.css';
-
-interface PersonalStats {
-    gamesPlayed: number;
-    bestScore: number;
-}
-
-interface TopScore {
-    playerName: string;
-    score: number;
-    isMe: boolean;
-}
 
 const MENU = [
     { command: ':play', text: 'Enter the arena' },
     { command: ':tutorial', text: 'Learn it by playing' },
-    { command: ':lb', text: 'See the top scores' },
-    { command: ':q!', text: 'Log out' }
+    { command: ':lb', text: 'See the top scores' }
 ];
 
 const TOWERS = [
@@ -72,17 +58,15 @@ const KEY_GROUPS: Array<{ title: string; keys: Array<{ caps: string[]; text: str
 const loadDemo = () => import('../game/scenes/DemoArena').then(module => module.DemoArena);
 const canAnimate = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function getRival(best: number, scores: TopScore[]) {
+function getRival(best: number, scores: ScoreEntry[]) {
     const ahead = scores.filter(entry => !entry.isMe && entry.score > best);
     return ahead.length > 0 ? ahead.reduce((next, entry) => (entry.score < next.score ? entry : next)) : null;
 }
 
 export default function DashboardPage() {
-    const { user, logout, isLoading } = useAuth();
     const navigate = useNavigate();
-    const [stats, setStats] = useState<PersonalStats | null>(null);
-    const [topScores, setTopScores] = useState<TopScore[] | null>(null);
-    const [deviceBest] = useState(loadBestScore);
+    const [best] = useState(loadBestScore);
+    const [rival] = useState(() => getRival(best, loadScores()));
     const [commandBuffer, setCommandBuffer] = useState('');
     const [vimMode, setVimMode] = useState<'NORMAL' | 'COMMAND'>('NORMAL');
     const [selected, setSelected] = useState(0);
@@ -99,15 +83,7 @@ export default function DashboardPage() {
         if (command === ':play') navigate('/play');
         else if (command === ':tutorial') navigate('/tutorial');
         else if (command === ':leaderboard' || command === ':lb') navigate('/leaderboard');
-        else if (command === ':q!' || command === ':q') {
-            logout();
-            navigate('/', { replace: true });
-        }
     };
-
-    useEffect(() => {
-        if (!isLoading && !user) navigate('/', { replace: true });
-    }, [user, isLoading, navigate]);
 
     useEffect(() => {
         let litTimer = 0;
@@ -196,31 +172,7 @@ export default function DashboardPage() {
             window.removeEventListener('keydown', handleKeyDown);
             clearTimeout(litTimer);
         };
-    }, [navigate, logout]);
-
-    useEffect(() => {
-        if (!user?.token) return;
-        apiFetch('/me/stats')
-            .then(r => r.json())
-            .then(setStats)
-            .catch(e => {
-                if (e instanceof ApiError && e.status === 401) logout(); // the login has expired
-                else console.error('Failed to load stats', e);
-            });
-    }, [user, logout]);
-
-    useEffect(() => {
-        apiFetch('/scores')
-            .then(r => r.json())
-            .then(setTopScores)
-            .catch(e => console.error('Failed to load the top scores', e));
-    }, []);
-
-    if (isLoading || !user) return null;
-
-    const best = Math.max(deviceBest, stats?.bestScore ?? 0);
-    const rival = topScores && getRival(best, topScores);
-    const games = stats?.gamesPlayed ?? 0;
+    }, [navigate]);
 
     const match = commandBuffer.length > 1 && MENU.find(item => item.command.startsWith(commandBuffer.trim().toLowerCase()));
 
@@ -239,9 +191,9 @@ export default function DashboardPage() {
                 <div className="dash-hero">
                     {canAnimate() && <GameBackground loadScene={loadDemo} />}
                     <div className="dash-menu">
-                        <h1 className="dash-name">{user.token ? user.name : 'Guest'}</h1>
+                        <h1 className="dash-name">Vim Arena</h1>
                         <p className="dash-best">
-                            {best > 0 ? `Best ${count(best, 'kill')}` : 'No kills yet'}
+                            {best > 0 ? `Best ${count(best, 'kill')}` : 'Vim tower defense'}
                         </p>
                         <nav>
                             {MENU.map(({ command, text }, i) => (
@@ -259,9 +211,8 @@ export default function DashboardPage() {
                             ))}
                         </nav>
                         <p className="dash-rival">
-                            {rival && <>Next to beat: <strong>{rival.playerName}</strong> with {count(rival.score, 'kill')}. </>}
-                            {!user.token && 'Sign in with Google to keep your scores.'}
-                            {games > 0 && `${count(games, 'game')} saved.`}
+                            {rival && <>Next to beat: <strong>{rival.playerName}</strong> with {count(rival.score, 'kill')}.</>}
+                            {best === 0 && <>New here? Start with <strong>:tutorial</strong>.</>}
                         </p>
                     </div>
                 </div>
